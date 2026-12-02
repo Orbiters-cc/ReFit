@@ -215,6 +215,10 @@ namespace Orbiters.ReFit.Editor
             content = new VisualElement();
             content.AddToClassList("refit-page");
             scroll.Add(content);
+            // Says once, under the page, that ReFit's diagnostics are sent; it hides itself once answered.
+            var diagnostics = new DiagnosticsNotice(ReFitIssueReporter.Reporter, "in ReFit's settings, under Diagnostics");
+            diagnostics.AddToClassList("refit-diagnostics");
+            panel.Add(diagnostics);
             var credit = new SupportCredit();
             credit.AddToClassList("refit-credit");
             panel.Add(credit);
@@ -598,6 +602,7 @@ namespace Orbiters.ReFit.Editor
             try
             {
                 isExecuting = true;
+                executionStarted = EditorApplication.timeSinceStartup;
                 executionProgress = 0f;
                 executionStep = "Preparing…";
                 lastResult = null;
@@ -799,6 +804,7 @@ namespace Orbiters.ReFit.Editor
 
         private void FinishExecution()
         {
+            RecordFitEvent();
             isExecuting = false;
             executionProgress = 1f;
             executionStep = null;

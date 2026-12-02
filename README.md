@@ -1,5 +1,15 @@
 # ReFit
 
+## 0.8.1
+
+- **ReFit's diagnostics are sent until you turn them off** (they were opt-in, and no report ever came). The wizard says
+  so once, under its page (Orbiters Toolkit's card: **What is sent?**, **Turn off**, **Got it**); nothing is sent before
+  that card has been shown, and a choice made earlier under Settings › Diagnostics is kept. Reports now also carry
+  ReFit's latest log lines before them (at most 40, any level) and the versions of ReFit, Unity, the operating system
+  and the Orbiters, VRChat SDK, VRCFury, shader and avatar build packages in the project, and ReFit sends a short note when a fit ends
+  (done, failed or cancelled, parts fitted, mode, the report's error and warning codes, the time it took; never asset,
+  avatar or base names). The masking is unchanged. Needs the Orbiters Toolkit 0.5.9.
+
 ## 0.7.7 — 2026-11-03
 
 - **Fix clipping no longer spikes, and moves only the rest mesh** (still off by default). The pass now also lifts faces

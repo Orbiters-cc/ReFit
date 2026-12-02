@@ -32,6 +32,8 @@
 /* Locked while a run works: the run took its choices, none made now reaches it. */
 .refit-page:disabled .refit-section-block, .refit-page:disabled .refit-card, .refit-page:disabled .refit-links { opacity: 0.55; }
 .refit-credit { margin: 0 0 10px 0; padding-top: 6px; }
+/* The Toolkit's one-time card saying ReFit's diagnostics are sent, under the page, above the credit. */
+.refit-diagnostics { margin: 6px 16px 0 16px; }
 
 /* ---- Shared ------------------------------------------------------------------------------------------------------- */
 .refit-pressed { scale: 0.96 0.96; }

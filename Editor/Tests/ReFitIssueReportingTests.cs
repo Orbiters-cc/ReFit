@@ -4,8 +4,8 @@ using UnityEngine;
 namespace Orbiters.ReFit.Editor.Tests
 {
     /// <summary>
-    /// ReFit's use of Orbiters Toolkit's shared issue reporter (masking, queueing, sending and the off-by-default setting
-    /// are the Toolkit's, tested there): which logs are ReFit's and what its opt-in says.
+    /// ReFit's use of Orbiters Toolkit's shared issue reporter (masking, queueing, sending, the trail, events and the
+    /// on-by-default setting are the Toolkit's, tested there): which logs are ReFit's and what its switch says.
     /// </summary>
     public sealed class ReFitIssueReportingTests
     {
@@ -13,7 +13,8 @@ namespace Orbiters.ReFit.Editor.Tests
         public void TheReporterIsReFits()
         {
             Assert.AreEqual("ReFit", ReFitIssueReporter.Reporter.ToolName);
-            Assert.AreEqual("ReFit", ReFitIssueReporter.Options().SettingsKey, "The opt-in is kept where it always was.");
+            Assert.AreEqual("ReFit", ReFitIssueReporter.Options().SettingsKey, "The choice is kept where it always was.");
+            Assert.AreEqual("orbiters.refit", ReFitIssueReporter.Options().PackageName, "Reports say its version.");
         }
 
         [Test]
@@ -31,13 +32,45 @@ namespace Orbiters.ReFit.Editor.Tests
         }
 
         [Test]
-        public void TheOptInSaysWhatIsSent()
+        public void TheSwitchSaysWhatIsSent()
         {
             string text = ReFitIssueReporter.Reporter.ConsentText;
+            StringAssert.Contains("On until you turn it off", text);
+            StringAssert.Contains("latest log lines", text);
             StringAssert.Contains("ReFit", text);
             StringAssert.Contains("stack traces", text);
             StringAssert.Contains("every Unity project on this computer", text);
             StringAssert.Contains("Orbiters account", text);
+        }
+
+        // Sent until the person turns it off; the notice at the bottom of its page (the Toolkit's, which keeps anything from
+        // leaving before it showed, tested there) stays until it is answered.
+        [Test]
+        public void DiagnosticsAreSentByDefaultAndTheNoticeStaysUntilAnswered()
+        {
+            var reporter = ReFitIssueReporter.Reporter;
+            const string share = "ReFit_ShareIssueLogs", shown = "ReFit_DiagnosticsNoticeShown";
+            bool hadShare = UnityEditor.EditorPrefs.HasKey(share), wasShare = UnityEditor.EditorPrefs.GetBool(share, false);
+            bool hadShown = UnityEditor.EditorPrefs.HasKey(shown), wasShown = UnityEditor.EditorPrefs.GetBool(shown, false);
+            try
+            {
+                UnityEditor.EditorPrefs.DeleteKey(share);
+                UnityEditor.EditorPrefs.DeleteKey(shown);
+                Assert.True(reporter.ShareIssueLogs, "On until turned off.");
+                Assert.True(reporter.NoticeNeeded);
+                Assert.False(reporter.NoticeShown);
+                reporter.NoticeShown = true;
+                Assert.True(reporter.NoticeNeeded, "The notice stays until it is answered.");
+                reporter.ShareIssueLogs = false;
+                Assert.False(reporter.ShareIssueLogs, "The person's choice is kept.");
+                Assert.False(reporter.NoticeNeeded);
+            }
+            finally
+            {
+                if (hadShare) UnityEditor.EditorPrefs.SetBool(share, wasShare); else UnityEditor.EditorPrefs.DeleteKey(share);
+                if (hadShown) UnityEditor.EditorPrefs.SetBool(shown, wasShown); else UnityEditor.EditorPrefs.DeleteKey(shown);
+                reporter.Refresh();
+            }
         }
     }
 }

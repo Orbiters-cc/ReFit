@@ -1,5 +1,11 @@
 # ReFit
 
+## 0.8.2 — 2026-12-12
+
+- No more style sheet warnings each time ReFit's window opens.
+- When a clothing's bones hang from several separate trees, ReFit names them and says what to change before fitting
+  again.
+
 ## 0.8.1
 
 - **ReFit's diagnostics are sent until you turn them off** (they were opt-in, and no report ever came). The wizard says

@@ -236,6 +236,7 @@ namespace Orbiters.ReFit.Editor
                 var grid = new VisualElement();
                 grid.AddToClassList("refit-commission-grid");
                 foreach (var creator in commissionCreators) grid.Add(CreateCommissionCreatorCard(creator));
+                if (grid.childCount > 0) grid[grid.childCount - 1].AddToClassList("refit-commission-card--last");
                 section.Add(grid);
 
             }

@@ -550,7 +550,9 @@ namespace Orbiters.ReFit.Editor
 
         private static VisualElement SetupRow(VisualElement card, string title)
         {
+            bool first = card.childCount == 0;
             var row = Box(card, "refit-setup__row");
+            if (first) row.AddToClassList("refit-setup__row--first");
             Text(row, title, "refit-setup__label");
             return row;
         }

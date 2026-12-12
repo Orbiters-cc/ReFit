@@ -2691,8 +2691,7 @@ namespace Orbiters.ReFit.Editor
             if (rootBranch != null) skinnedBranches.Add(rootBranch);
 
             if (skinnedBranches.Count != 1)
-                report.Error("armature-multiple-root-branches",
-                    $"Rebuilt armature '{HierarchyPath(armatureRoot)}' has {skinnedBranches.Count} skinned root branch(es): {BranchList(skinnedBranches)}.");
+                report.Error("armature-multiple-root-branches", MultipleRootBranchesMessage(HierarchyPath(armatureRoot), skinnedBranches.Count, BranchList(skinnedBranches)));
 
             var duplicateFinalBranches = CollectDuplicateSemanticSiblings(armatureRoot);
             if (duplicateFinalBranches.Count > 0)
@@ -2906,6 +2905,18 @@ namespace Orbiters.ReFit.Editor
                 current = current.parent;
             return current.parent == ancestor ? current : null;
         }
+
+        /// <summary>
+        /// The clothing's skinned bones hang from more than one bone at the top of its rebuilt armature (or from none): what
+        /// was found, and what to change before fitting again.
+        /// </summary>
+        internal static string MultipleRootBranchesMessage(string armature, int count, string branches) =>
+            count == 0
+                ? $"The clothing's mesh follows no bone of its armature '{armature}', so ReFit can't tell which body bones to fit it to. " +
+                  "Check that the clothing is skinned to its own armature (its Skinned Mesh Renderer's Root Bone and bones), then fit again."
+                : $"The clothing's mesh follows {count} separate bone trees at the top of its armature '{armature}' ({branches}), and ReFit fits " +
+                  "clothing whose bones all hang from one, the hips. Usually the clothing is made for another base: choose that base under " +
+                  "Made for if it is listed, or in the clothing's armature put the extra tree under its Hips bone, then fit again.";
 
         private static string BranchList(HashSet<Transform> branches)
         {

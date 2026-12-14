@@ -1,5 +1,11 @@
 # ReFit
 
+## 0.8.3 — 2026-12-14
+
+- A fit is no longer thrown away when the editor or another tool touches the avatar while ReFit works (bounds,
+  materials, helper objects, saving). When something it uses really changes, ReFit says what: which blendshape, bone
+  or mesh.
+
 ## 0.8.2 — 2026-12-12
 
 - No more style sheet warnings each time ReFit's window opens.

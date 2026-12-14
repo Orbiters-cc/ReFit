@@ -32,6 +32,8 @@ namespace Orbiters.ReFit
         private const int NeedRings = 8;
         // The fabric's hierarchy follows it every iteration and is built again this often: its bounds loosen as it moves.
         private const int RebuildEvery = 16;
+        // How far over the skin fabric laid on it is looked for: the drape leaves what it lifts a clearance over the skin.
+        private const float OverReach = .05f;
 
         private readonly MeshSnapshot asset;
         // Of clothing made for another body: its sleeve and leg points away from the hems, and the skin found through them.
@@ -422,6 +424,11 @@ namespace Orbiters.ReFit
             // Only skin showing through before the drape drives it: fabric lifted into another part of the body (a collar
             // into the jaw) does not push itself further.
             var wanted = new bool[hits.Length];
+            // Skin some fabric already lay over at first (a jacket over a shirt clipping into it): the drape keeps lifting what
+            // shows under it as it always did. Other skin, once the drape has laid fabric over it, is covered: fabric deeper in
+            // the body behind it (a piece an earlier stage left there) is not that skin showing through, and the push could not
+            // move it (reports 55598-55600: 5 vertices at most 42.2mm deep at first, 1 left at 152mm after a 46.2mm drape).
+            var overAtFirst = new bool[hits.Length];
             var corrections = new Vector3[groups];
             var weights = new float[groups];
             var need = new float[groups];
@@ -449,6 +456,13 @@ namespace Orbiters.ReFit
                     if (!Exposed(i, normal) && Vector3.Dot(macro[i], normal) < MacroDifference && IsFoldWall(i)) Exposed(i, macro[i]);
                     if (iteration == 0 && hits[i].triangle >= 0) wanted[i] = true;
                 });
+                // Fabric over the skin along way (out of it, facing out with it), with no other skin of the body between them.
+                bool FabricOver(int i, Vector3 way)
+                {
+                    var origin = skin.worldVertices[i] + way * .0005f;
+                    var over = index.Ray(origin, way, OverReach, true, SurfaceRules.Facing(clothNormals, way, Facing));
+                    return over.Found && !wholeSkin.Ray(origin, way, over.Distance, true, SurfaceRules.Against(skinNormals, way)).Found;
+                }
                 bool IsFoldWall(int i)
                 {
                     if (foldWall[i] == 0) foldWall[i] = FoldWall(skin, skinIndex, i) ? (sbyte)1 : (sbyte)2;
@@ -466,6 +480,8 @@ namespace Orbiters.ReFit
                     // shoulder, not the armpit, for a vest's strap inside a muscled shoulder).
                     var exit = wholeSkin.Ray(origin, -normal, 2f * hit.Distance, true, SurfaceRules.Against(skinNormals, normal));
                     if (exit.Found) return false;
+                    if (iteration == 0) overAtFirst[i] |= FabricOver(i, normal);
+                    else if (!overAtFirst[i] && FabricOver(i, normal)) return false;
                     int t3 = hit.TriangleOrNone * 3;
                     int a = asset.groupOfVertex[asset.triangles[t3]], b = asset.groupOfVertex[asset.triangles[t3 + 1]], c = asset.groupOfVertex[asset.triangles[t3 + 2]];
                     if (fixedGroups[a] && fixedGroups[b] && fixedGroups[c]) return false;

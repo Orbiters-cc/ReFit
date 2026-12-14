@@ -30,6 +30,7 @@ namespace Orbiters.ReFit.Editor.Tests
         {
             RunCase(failures, "Drape covers a grown belly and carries a belt with the fabric under each part of it", Drape_CoversBellyAndCarriesRingLocally);
             RunCase(failures, "Drape stops when the refit is cancelled", Drape_StopsWhenCancelled);
+            RunCase(failures, "Skin the drape covered is not measured against fabric deeper in the body", Drape_LiftedSkinIsNotMeasuredAgainstDeeperFabric);
             RunCase(failures, "Enclosed skin is hidden inside closed parts only, never under a fluff card", EnclosedSkin_OnlyInsideClosedParts);
             RunCase(failures, "Tiny triangles keep their face normal", FaceNormal_TinyTrianglesKeepTheirDirection);
             RunCase(failures, "A refitted BVH answers like a rebuilt one", Bvh_RefitMatchesRebuild);
@@ -239,6 +240,67 @@ namespace Orbiters.ReFit.Editor.Tests
                 catch (OperationCanceledException) { stopped = true; }
                 AssertTrue(stopped, "A cancelled drape kept working.");
             }
+        }
+
+        // Production reports 55598-55600 (ReFit 0.8.2): "5 skin vertices showed through the clothing (deepest 42.2mm); draped the
+        // fabric out up to 46.2mm; 1 left (deepest 152.0mm)" on three shapes. Skin that the drape lifted its fabric over is
+        // covered: a piece of fabric deeper in the body, behind the lifted fabric, is not that skin showing through, and the
+        // count after the last push must not measure the skin against it (the first count never did: the fabric nearer the
+        // skin was met first).
+        private const float DeepBodyRadius = .2f, DeepSleeveRadius = .205f, DeepPieceDepth = .14f;
+
+        private static float DeepBellyRadius(float angle, float y)
+        {
+            float front = Mathf.Max(0f, Mathf.Sin(angle));
+            float height = Mathf.Clamp01(1f - y * y / (.12f * .12f));
+            return DeepBodyRadius + BellyDepth * front * front * height * height;
+        }
+
+        internal static void Drape_LiftedSkinIsNotMeasuredAgainstDeeperFabric()
+        {
+            var bodyVertices = new List<Vector3>(); var bodyTriangles = new List<int>();
+            AddCylinder(bodyVertices, bodyTriangles, 96, 61, -.3f, .3f, (a, y) => DeepBodyRadius);
+            var source = Snapshot(bodyVertices, bodyTriangles, false);
+            bodyVertices.Clear(); bodyTriangles.Clear();
+            AddCylinder(bodyVertices, bodyTriangles, 96, 61, -.3f, .3f, DeepBellyRadius);
+            var target = Snapshot(bodyVertices, bodyTriangles, false);
+
+            // A sleeve 5 mm over the source (the belly comes 15 mm through it), and a pocket made over the sleeve's front that an
+            // earlier stage left deep inside the body (as the reported fit's coverage left fabric under the skin).
+            var vertices = new List<Vector3>(); var triangles = new List<int>();
+            AddCylinder(vertices, triangles, 96, 31, -.15f, .15f, (a, y) => DeepSleeveRadius);
+            int sleeve = vertices.Count;
+            AddGrid(vertices, triangles, new Vector3(-.03f, -.03f, DeepSleeveRadius + .005f), new Vector3(.06f, 0f, 0f), new Vector3(0f, .06f, 0f), 6);
+            var asset = Snapshot(vertices, triangles, true);
+            var pocket = new bool[asset.GroupCount];
+            for (int v = sleeve; v < vertices.Count; v++) pocket[asset.groupOfVertex[v]] = true;
+            float madeAt = DeepSleeveRadius + .005f, sunk = DeepBellyRadius(Mathf.PI * .5f, 0f) - DeepPieceDepth;
+            var deltas = new Vector3[asset.GroupCount];
+            for (int g = 0; g < deltas.Length; g++)
+                if (pocket[g]) deltas[g] = new Vector3(0f, 0f, sunk - madeAt);
+            var drape = new ReFitDrape(asset, null, source, MeshSnapshot.BuildIndex(source), target, null, null, null, null);
+
+            var report = new ReFitReport();
+            drape.Apply(target, null, null, deltas, report, "deep pocket", CancellationToken.None);
+
+            string Lines(string code) => string.Join(" | ", report.messages.Where(m => m.code == code).Select(m => m.text));
+            string draped = Lines("drape"), limited = Lines("drape-limited");
+            Debug.Log($"[ReFit Tests] Deep pocket drape: {draped}" + (limited.Length > 0 ? $" WARN {limited}" : ""));
+            AssertTrue(draped.Length > 0, "The drape did not report what it covered.");
+
+            float worstSleeve = float.MaxValue, pocketMoved = 0f;
+            for (int v = 0; v < asset.worldVertices.Length; v++)
+            {
+                int g = asset.groupOfVertex[v];
+                var moved = asset.worldVertices[v] + deltas[g];
+                if (v < sleeve) worstSleeve = Mathf.Min(worstSleeve, new Vector2(moved.x, moved.z).magnitude - DeepBellyRadius(AngleOf(moved), moved.y));
+                else pocketMoved = Mathf.Max(pocketMoved, Mathf.Abs(moved.z - sunk));
+            }
+            // The fit itself: the sleeve is draped over the belly, and the pocket the drape found no skin through is left alone.
+            AssertGreater(worstSleeve, -.0015f, "The draped sleeve still lies inside the grown belly.");
+            AssertLessOrEqual(pocketMoved, .0005f, "The drape moved the pocket deep in the body.");
+            AssertReportDoesNotContain(report, "drape-limited",
+                "The skin the sleeve was draped over was measured against the pocket deep behind it: " + limited);
         }
 
         // ---- Enclosed skin ------------------------------------------------------------------------------------------------
@@ -732,6 +794,7 @@ namespace Orbiters.ReFit.Editor.Tests
     {
         [Test] public void DrapeCoversBellyAndCarriesRingLocally() => ReFitDeterministicTestRunner.Drape_CoversBellyAndCarriesRingLocally();
         [Test] public void DrapeStopsWhenCancelled() => ReFitDeterministicTestRunner.Drape_StopsWhenCancelled();
+        [Test] public void DrapeLiftedSkinIsNotMeasuredAgainstDeeperFabric() => ReFitDeterministicTestRunner.Drape_LiftedSkinIsNotMeasuredAgainstDeeperFabric();
         [Test] public void EnclosedSkinOnlyInsideClosedParts() => ReFitDeterministicTestRunner.EnclosedSkin_OnlyInsideClosedParts();
         [Test] public void FaceNormalTinyTriangles() => ReFitDeterministicTestRunner.FaceNormal_TinyTrianglesKeepTheirDirection();
         [Test] public void BvhRefitMatchesRebuild() => ReFitDeterministicTestRunner.Bvh_RefitMatchesRebuild();

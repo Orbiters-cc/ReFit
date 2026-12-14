@@ -72,13 +72,17 @@ namespace Orbiters.ReFit.Editor
                 yield break;
             }
             computation.report.messages.InsertRange(0, preflight.messages);
-            bool unchanged = false;
-            try { unchanged = inputs.Unchanged(); }
+            // Only what the fit read counts, and the first real change is named (its kind goes in the fit's report codes).
+            ReFitInputState.Change change = null;
+            bool checkedInputs = false;
+            try { change = inputs.FirstChange(); checkedInputs = true; }
             catch (Exception e) { computation.report.Error("input-validation", e.Message); }
-            if (!unchanged)
+            if (!checkedInputs) computation.success = false;
+            else if (change != null)
             {
                 computation.success = false;
-                computation.report.Error("input-changed", "An input mesh, pose or renderer changed during computation. Run ReFit again.");
+                computation.report.Error("input-changed-" + change.kind,
+                    change.text + " while ReFit was computing, so this fit no longer matches it and was not applied. Run ReFit again.");
             }
             var result = Complete(request, computation, progress, cancellationToken);
             onComplete?.Invoke(result);

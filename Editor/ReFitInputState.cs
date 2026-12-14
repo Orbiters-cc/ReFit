@@ -60,10 +60,22 @@ namespace Orbiters.ReFit.Editor
         public ReFitInputState(ReFitRequest request)
         {
             if (request == null) return;
-            // The clothing first: an object shared by two roots (clothing worn under its avatar) is named as the clothing's.
-            if (request.assetRenderer != null) Capture(request.assetRenderer.transform.root.gameObject, "the clothing");
+            // The clothing's own renderer and mesh first. The rest of its scene root comes last: once worn (as after a fit)
+            // that root is the avatar it should fit, whose body and bones are named as the avatar's.
+            var asset = request.assetRenderer;
+            if (asset != null)
+            {
+                Remember(asset.transform, "the clothing");
+                Add(asset, "the clothing", false);
+            }
             Capture(request.targetAvatar, "the avatar it should fit");
             Capture(request.sourceAvatar, "the avatar it was made for");
+            if (asset != null)
+            {
+                Capture(asset.transform.root.gameObject, "the clothing");
+                // Its bones, wherever they are (an armature outside its root), once the avatars took theirs.
+                Add(asset, "the clothing", true);
+            }
         }
 
         private void Capture(GameObject root, string role)
@@ -72,8 +84,14 @@ namespace Orbiters.ReFit.Editor
             foreach (var transform in root.GetComponentsInChildren<Transform>(true))
                 Remember(transform, role);
             foreach (var renderer in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                Add(renderer, role, true);
+        }
+
+        private void Add(SkinnedMeshRenderer renderer, string role, bool withBones)
+        {
+            if (renderer == null) return;
+            if (!renderers.ContainsKey(renderer))
             {
-                if (renderer == null || renderers.ContainsKey(renderer)) continue;
                 var mesh = renderer.sharedMesh;
                 renderers.Add(renderer, new RendererState
                 {
@@ -85,11 +103,12 @@ namespace Orbiters.ReFit.Editor
                 });
                 if (mesh != null && !meshes.ContainsKey(mesh))
                     meshes.Add(mesh, new MeshState { role = role, dirtyCount = EditorUtility.GetDirtyCount(mesh), fingerprint = Fingerprint(mesh) });
-                foreach (var bone in renderer.bones)
-                    for (var current = bone; current != null; current = current.parent) Remember(current, role);
                 var data = renderer.GetComponent<ReFitGeneratedAssetMetadata>();
                 if (data != null && !metadata.ContainsKey(data)) metadata.Add(data, JsonUtility.ToJson(data.data));
             }
+            if (withBones)
+                foreach (var bone in renderer.bones)
+                    for (var current = bone; current != null; current = current.parent) Remember(current, role);
         }
 
         private void Remember(Transform transform, string role)

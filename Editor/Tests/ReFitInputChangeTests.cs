@@ -106,6 +106,25 @@ namespace Orbiters.ReFit.Editor.Tests
             }
         }
 
+        // Seen live: after a first fit the clothing is worn under the avatar it should fit, and the next fit named that
+        // avatar's body "the clothing".
+        internal static void InputCheck_AWornClothingsAvatarIsNamedAsTheAvatar()
+        {
+            using (var fixture = ReFitTestFixture.Create())
+            {
+                fixture.sourceSpaceAccessory.root.transform.SetParent(fixture.target.root.transform, true);
+                var body = fixture.target.renderer;
+                int shape = body.sharedMesh.GetBlendShapeIndex(BodyShapeName);
+                LogAssert.Expect(LogType.Error, new Regex("input-changed-shape-weight"));
+                var result = FitWhile(fixture, () => body.SetBlendShapeWeight(shape, 60f));
+                var error = result.report.messages.FirstOrDefault(m => m.severity == ReFitSeverity.Error);
+                AssertTrue(error != null && error.code == "input-changed-shape-weight",
+                    "The failure does not say a blendshape weight changed: " + FormatReport(result.report));
+                AssertTrue(error.text.Contains("(the avatar it should fit)") && !error.text.Contains("the clothing"),
+                    "The avatar's body is not named as the avatar's: " + error.text);
+            }
+        }
+
         internal static void InputCheck_ABoneMovedMeanwhileIsNamed()
         {
             using (var fixture = ReFitTestFixture.Create())
@@ -128,6 +147,7 @@ namespace Orbiters.ReFit.Editor.Tests
     {
         [Test] public void EditorChangesDoNotVoidAFit() => ReFitDeterministicTestRunner.InputCheck_EditorChangesDoNotVoidAFit();
         [Test] public void ABlendshapeSetMeanwhileIsNamed() => ReFitDeterministicTestRunner.InputCheck_ABlendshapeSetMeanwhileIsNamed();
+        [Test] public void AWornClothingsAvatarIsNamedAsTheAvatar() => ReFitDeterministicTestRunner.InputCheck_AWornClothingsAvatarIsNamedAsTheAvatar();
         [Test] public void ABoneMovedMeanwhileIsNamed() => ReFitDeterministicTestRunner.InputCheck_ABoneMovedMeanwhileIsNamed();
     }
 }

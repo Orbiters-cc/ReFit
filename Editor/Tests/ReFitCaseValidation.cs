@@ -293,6 +293,8 @@ namespace Orbiters.ReFit.Editor.Tests
             /// <summary>Clothing vertices more than 3 mm under the target body, however it was authored (see <see cref="Under"/>).</summary>
             public int under3mm;
             public float underWorstMm;
+            /// <summary>What an onlooker sees wrong (<see cref="ReFitVisibleFlaws"/>), where measured.</summary>
+            public ReFitVisibleFlaws.Result seen;
         }
 
         public sealed class Result
@@ -584,6 +586,9 @@ namespace Orbiters.ReFit.Editor.Tests
                             // At rest the clothing moves only by the refit; posed, its own and the transferred skinning differ too.
                             if (pose == "rest")
                             {
+                                metrics.seen = ReFitVisibleFlaws.Measure(sourceBody, original, body, fitted);
+                                lines.Add("rest " + metrics.seen);
+                                if (render != "none") ReFitVisibleFlaws.Draw(Output + label + "-flaws.png", metrics.seen, sourceBody, original, body, fitted);
                                 metrics.spikes = Spikes(original, fitted, SpikeThreshold, out metrics.spikeMm, out string spikeText);
                                 lines.Add(Clusters(sourceBody, original, body, fitted));
                                 lines.Add("authored " + Exposed(sourceBody, original));
@@ -620,6 +625,9 @@ namespace Orbiters.ReFit.Editor.Tests
                                 var bare = Bake(fixture.clothing, comp.mesh, outputBones, Mirrored(comp, bareWeights, null)); owned.Add(bare);
                                 var bareMetrics = Measure(sourceBody, original, bareBody, bare, out string bareText);
                                 bareMetrics.under3mm = Under(bareBody, bare, out bareMetrics.underWorstMm);
+                                bareMetrics.seen = ReFitVisibleFlaws.Measure(sourceBody, original, bareBody, bare);
+                                lines.Add("rest without the followed shapes " + bareMetrics.seen);
+                                if (render != "none") ReFitVisibleFlaws.Draw(Output + label + "-flaws-bare.png", bareMetrics.seen, sourceBody, original, bareBody, bare);
                                 result.metrics["rest-bare"] = bareMetrics;
                                 lines.Add($"rest without the followed shapes: {bareText}; under the body>3mm={bareMetrics.under3mm} (worst {bareMetrics.underWorstMm:F1}mm)");
                                 if (fits) Render(label + "-bare-rest", bareBody, bare, fixture, setup);
@@ -660,6 +668,12 @@ namespace Orbiters.ReFit.Editor.Tests
                                 var shapedMetrics = Measure(sourceBody, original, shapedBody, shaped, out string shapedText);
                                 shapedMetrics.under3mm = Under(shapedBody, shaped, out shapedMetrics.underWorstMm);
                                 shapedText += $"; under the body>3mm={shapedMetrics.under3mm} (worst {shapedMetrics.underWorstMm:F1}mm)";
+                                if (pose == "rest")
+                                {
+                                    shapedMetrics.seen = ReFitVisibleFlaws.Measure(sourceBody, original, shapedBody, shaped);
+                                    lines.Add("rest shaped " + shapedMetrics.seen);
+                                    if (render != "none") ReFitVisibleFlaws.Draw(Output + label + "-flaws-shape.png", shapedMetrics.seen, sourceBody, original, shapedBody, shaped);
+                                }
                                 result.metrics[pose + "-shape"] = shapedMetrics;
                                 lines.Add($"{pose} {string.Join("+", setup.shapes)}: {shapedText}");
                                 var fittedRest = Bake(fixture.clothing, comp.mesh, outputBones, Mirrored(comp, bodyWeights, null)); owned.Add(fittedRest);

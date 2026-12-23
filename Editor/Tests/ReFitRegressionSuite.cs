@@ -27,11 +27,11 @@ namespace Orbiters.ReFit.Editor.Tests
             "case", "engineMs", "restSpikes", "restSpikeMm", "rest3mm", "restWorstMm", "restReversed", "restStretched",
             "spread3mm", "spreadWorstMm", "crouch3mm", "crouchWorstMm", "shape3mm", "shapeWorstMm", "crouchShape3mm",
             "weightTears", "oppositeLeg", "motionAdded", "motionWorstMm", "restUnder3mm", "restUnderWorstMm", "bareUnder3mm",
-            "shapeUnder3mm", "phases",
+            "shapeUnder3mm", "seen", "seenPoke", "seenCrease", "seenStretch", "seenBare", "seenShape", "phases",
         };
         // Counts where more is worse: a case whose count grows by more than a tenth (and 2) got worse.
         private static readonly string[] WorseWhenMore =
-            { "restSpikes", "rest3mm", "spread3mm", "crouch3mm", "shape3mm", "weightTears", "motionAdded", "restUnder3mm", "bareUnder3mm", "shapeUnder3mm" };
+            { "restSpikes", "rest3mm", "spread3mm", "crouch3mm", "shape3mm", "weightTears", "motionAdded", "restUnder3mm", "bareUnder3mm", "shapeUnder3mm", "seen", "seenBare", "seenShape" };
 
         /// <param name="only">Comma-separated case names, or null for every available case.</param>
         /// <param name="settings">"field=value;..." overrides of <see cref="ReFitSettings"/>, as <see cref="ReFitCaseValidation.Queue"/>.</param>
@@ -115,7 +115,8 @@ namespace Orbiters.ReFit.Editor.Tests
                 result.motion == null || result.motion.error != null ? "-" : result.motion.Added.ToString(),
                 result.motion == null || result.motion.error != null ? "-" : F(result.motion.WorstMm),
                 rest.under3mm, F(rest.underWorstMm), bare.samples < 0 ? "-" : bare.under3mm.ToString(),
-                shape.samples < 0 ? "-" : shape.under3mm.ToString(), phases);
+                shape.samples < 0 ? "-" : shape.under3mm.ToString(), F(rest.seen.Score), F(rest.seen.pokeCm2), F(rest.seen.creaseCm), F(rest.seen.stretchCm2),
+                bare.samples < 0 ? "-" : F(bare.seen.Score), shape.samples < 0 ? "-" : F(shape.seen.Score), phases);
         }
 
         /// <summary>
@@ -157,7 +158,8 @@ namespace Orbiters.ReFit.Editor.Tests
                 long msA = long.Parse(x[1]), msB = long.Parse(y[1]);
                 totalA += msA; totalB += msB;
                 foreach (var column in WorseWhenMore)
-                    if (int.TryParse(Cell(a, x, column), out int va) && int.TryParse(Cell(b, y, column), out int vb) && vb > va + Math.Max(2, va / 10))
+                    if (float.TryParse(Cell(a, x, column), NumberStyles.Float, CultureInfo.InvariantCulture, out float va) &&
+                        float.TryParse(Cell(b, y, column), NumberStyles.Float, CultureInfo.InvariantCulture, out float vb) && vb > va + Math.Max(2f, va / 10f))
                         worse.Add($"{name} {column} {va}→{vb}");
                 if (msB > msA * 1.1 + 200) worse.Add($"{name} engineMs {msA}→{msB}");
             }

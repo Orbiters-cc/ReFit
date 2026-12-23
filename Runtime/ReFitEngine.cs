@@ -1359,7 +1359,7 @@ namespace Orbiters.ReFit
                     float share = near > 0 ? (float)apart / near : 0f;
                     reaches.Sort();
                     float reached = reaches.Count > 0 ? reaches[Mathf.Min(reaches.Count - 1, (int)(reaches.Count * .9f))] : float.MaxValue;
-                    if (share > settings.registrationDisagreementLimit && reached > RegistrationReach)
+                    if (share > settings.registrationDisagreementLimit && reached > RegistrationReach && !settings.elasticFit)
                     {
                         state.Report.Info("body-registration-unused", $"The bodies differ too much under the clothing to lay one onto the other " +
                             $"({share * 100f:0} % of it lies {RegistrationDisagreement * 100f:0} cm or more from where the skin along the normal is, " +
@@ -1453,7 +1453,12 @@ namespace Orbiters.ReFit
             var falloff = c.falloff;
             Vector3[] primaryGroupDeltas;
             SetBackgroundProgress(state, 0.4f, "Draping the clothing over the body");
-            state.clothFit = new ReFitClothFit(asset, bindings, firstSnap, state.assetGroupRegions, state.cancellationToken);
+            state.clothFit = new ReFitClothFit(asset, bindings, firstSnap, state.assetGroupRegions, state.cancellationToken)
+            {
+                useElastic = settings.elasticFit, targetMasks = state.targetTriCrossMasks,
+                resized = settings.coverDifferentBaseBody && settings.enableClearanceCorrection &&
+                          (settings.madeForAnotherBody || AuthoredUnder(asset, bindings, firstSnap) > MadeForAnotherShare),
+            };
             primaryGroupDeltas = state.clothFit.Fit(firstSnap, state.sourceTriRegionMasks, state.registration, targetBasis, bvhTarget,
                 state.targetTriRegions, falloff, state.Report, t => state.backgroundProgress = 0.4f + 0.08f * t);
             if (primaryGroupDeltas == null)
@@ -1497,7 +1502,7 @@ namespace Orbiters.ReFit
                                                            $"{under * 100f:0} % of the clothing near the skin lay more than {MadeForAnotherDepth * 1000f:0} mm " +
                                                            "under the body it is fitted from" + (settings.madeForAnotherBody ? "; " : ": made for another body, ") +
                                                            "it is pushed out of the target after the fit.");
-                    CoverBody(state, firstSnap, firstBvh, bvhTarget, primaryGroupDeltas, steps);
+                    if (!settings.elasticFit) CoverBody(state, firstSnap, firstBvh, bvhTarget, primaryGroupDeltas, steps);
                 }
                 else
                     state.Report.Info("cloth-fit-covered", $"{under * 100f:0.0} % of the clothing near the skin lay more than {MadeForAnotherDepth * 1000f:0} mm " +

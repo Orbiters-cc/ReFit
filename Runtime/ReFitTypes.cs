@@ -69,6 +69,8 @@ namespace Orbiters.ReFit
         /// around it, then is draped out of the target skin it covered on the source; its body shapes are draped the same way.
         /// </summary>
         public bool clothFit = true;
+        /// <summary>Comparison switch.</summary>
+        public bool elasticFit = true;
         /// <summary>
         /// With <see cref="registerBodies"/>: above this share of the clothing near the skin whose laid counterpart lies 3 cm or
         /// more from the skin met along the source's normal, the bodies are taken as too different to lay onto each other and

@@ -2188,25 +2188,17 @@ namespace Orbiters.ReFit
                 asset.groupAdjacency == null || asset.GroupCount == 0)
                 return null;
 
-            var edgeCounts = new Dictionary<ulong, int>();
-            for (int t = 0; t + 2 < asset.triangles.Length; t += 3)
-            {
-                AddVertexEdge(edgeCounts, asset.triangles[t], asset.triangles[t + 1]);
-                AddVertexEdge(edgeCounts, asset.triangles[t + 1], asset.triangles[t + 2]);
-                AddVertexEdge(edgeCounts, asset.triangles[t + 2], asset.triangles[t]);
-            }
-
+            // Between vertices, not welded groups: where two parts of the clothing meet, each part's edge is a boundary.
+            var open = new bool[asset.groupOfVertex.Length];
+            GroupGraph.OfTriangles(asset.triangles, open.Length, open);
             var weights = new float[asset.GroupCount];
             var exact = new bool[asset.GroupCount];
-            foreach (var entry in edgeCounts)
+            for (int v = 0; v < open.Length; v++)
             {
-                if (entry.Value != 1)
+                if (!open[v])
                     continue;
-
-                int a = (int)(entry.Key >> 32);
-                int b = (int)(entry.Key & 0xffffffff);
-                MarkBoundaryVertex(asset, a, weights, exact);
-                MarkBoundaryVertex(asset, b, weights, exact);
+                weights[asset.groupOfVertex[v]] = 1f;
+                exact[asset.groupOfVertex[v]] = true;
             }
 
             bool any = false;
@@ -2248,35 +2240,6 @@ namespace Orbiters.ReFit
             }
 
             return any ? weights : null;
-        }
-
-        private static void AddVertexEdge(Dictionary<ulong, int> edgeCounts, int a, int b)
-        {
-            if (a < 0 || b < 0 || a == b)
-                return;
-            if (a > b)
-            {
-                int tmp = a;
-                a = b;
-                b = tmp;
-            }
-
-            ulong key = ((ulong)(uint)a << 32) | (uint)b;
-            edgeCounts.TryGetValue(key, out int count);
-            edgeCounts[key] = count + 1;
-        }
-
-        private static void MarkBoundaryVertex(MeshSnapshot asset, int vertex, float[] weights, bool[] exact)
-        {
-            if (vertex < 0 || vertex >= asset.groupOfVertex.Length)
-                return;
-
-            int group = asset.groupOfVertex[vertex];
-            if (group < 0 || group >= weights.Length)
-                return;
-
-            weights[group] = 1f;
-            exact[group] = true;
         }
 
         private static float[] BuildUpperBodyHemWeights(State state)

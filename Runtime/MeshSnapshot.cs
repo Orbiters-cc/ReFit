@@ -28,7 +28,7 @@ namespace Orbiters.ReFit
         /// <summary>Per-vertex world skinning matrix M(v): world = M(v) * local.</summary>
         public Matrix4x4[] skinMatrices;
         private Matrix4x4[] inverseSkinMatrices;
-        private readonly object inverseLock = new object();
+        private readonly object derivedLock = new object();
 
         /// <summary>
         /// The inverses of <see cref="skinMatrices"/>, computed once per snapshot (each transferred shape frame un-skins
@@ -36,7 +36,7 @@ namespace Orbiters.ReFit
         /// </summary>
         public Matrix4x4[] InverseSkinMatrices()
         {
-            lock (inverseLock)
+            lock (derivedLock)
             {
                 if (inverseSkinMatrices != null && inverseSkinMatrices.Length == skinMatrices.Length) return inverseSkinMatrices;
                 var matrices = skinMatrices;
@@ -66,6 +66,25 @@ namespace Orbiters.ReFit
         /// <summary>Neighbor group ids of each group (via triangle edges).</summary>
         public List<int>[] groupAdjacency;
         public int GroupCount => groupRep != null ? groupRep.Length : 0;
+
+        private bool[] unevenGroups;
+
+        /// <summary>
+        /// The groups on an edge that is not between exactly two triangles (the edge of a sheet, or where sheets meet): a part of
+        /// the mesh without any is closed. Computed once per snapshot, thread safe, not to be written.
+        /// </summary>
+        internal bool[] UnevenGroups()
+        {
+            lock (derivedLock)
+            {
+                if (unevenGroups != null) return unevenGroups;
+                var corners = new int[triangles.Length];
+                for (int i = 0; i < corners.Length; i++) corners[i] = groupOfVertex[triangles[i]];
+                var uneven = new bool[GroupCount];
+                GroupGraph.OfTriangles(corners, uneven.Length, null, uneven);
+                return unevenGroups = uneven;
+            }
+        }
 
         /// <summary>
         /// Triangles of skin enclosed in another part of the same body (see <see cref="HideEnclosedSkin"/>), or null.

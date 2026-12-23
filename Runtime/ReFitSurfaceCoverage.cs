@@ -388,18 +388,7 @@ namespace Orbiters.ReFit
         internal static bool[] DetailGroups(MeshSnapshot asset, bool[] tubes)
         {
             var result = tubes != null ? (bool[])tubes.Clone() : new bool[asset.GroupCount];
-            var edgeCounts = new Dictionary<ulong, int>();
-            for (int t = 0; t < asset.triangles.Length; t += 3)
-                for (int e = 0; e < 3; e++)
-                {
-                    int a = asset.groupOfVertex[asset.triangles[t + e]], b = asset.groupOfVertex[asset.triangles[t + (e + 1) % 3]];
-                    if (a == b) continue;
-                    ulong key = ((ulong)(uint)Math.Min(a, b) << 32) | (uint)Math.Max(a, b);
-                    edgeCounts.TryGetValue(key, out var count); edgeCounts[key] = count + 1;
-                }
-            var open = new bool[asset.GroupCount];
-            foreach (var edge in edgeCounts)
-                if (edge.Value != 2) { open[(int)(edge.Key >> 32)] = true; open[(int)(edge.Key & uint.MaxValue)] = true; }
+            var open = asset.UnevenGroups();
             var visited = new bool[asset.GroupCount]; var components = new List<List<int>>(); int largest = 0;
             for (int start = 0; start < visited.Length; start++)
             {

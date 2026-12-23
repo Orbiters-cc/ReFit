@@ -35,9 +35,10 @@ namespace Orbiters.ReFit
         /// <summary>
         /// The edges of <paramref name="triangles"/> (their corners' groups) between <paramref name="count"/> groups, each group's
         /// neighbours once and ascending: what sums over them adds in one order, whatever the triangles' order.
-        /// <paramref name="open"/>, one per group, marks the groups on an edge of a single triangle.
+        /// <paramref name="open"/>, one per group, marks the groups on an edge of a single triangle; <paramref name="uneven"/>
+        /// those on an edge of any number of triangles but two.
         /// </summary>
-        public static GroupGraph OfTriangles(int[] triangles, int count, bool[] open = null)
+        public static GroupGraph OfTriangles(int[] triangles, int count, bool[] open = null, bool[] uneven = null)
         {
             var ends = new int[count + 1];
             void Each(Action<int, int> edge)
@@ -67,6 +68,7 @@ namespace Orbiters.ReFit
                     int other = all[i], first = i;
                     while (i < ends[g + 1] && all[i] == other) i++;
                     if (open != null && i == first + 1) open[g] = true;
+                    if (uneven != null && i != first + 2) uneven[g] = true;
                     all[kept++] = other;
                 }
                 start[g + 1] = kept;

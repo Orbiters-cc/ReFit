@@ -44,7 +44,14 @@ namespace Orbiters.ReFit
         public WeightInpainting(Vector3[] positions, int[] triangles, bool[] known)
         {
             count = positions.Length;
-            var edges = new Dictionary<long, double>();
+            // Every pair of nodes its own number: packed as two halves, .NET hashes it to their exclusive or, nearly the same
+            // for every edge of a mesh.
+            var edges = new Dictionary<long, double>(triangles.Length / 2);
+            void AddEdge(int i, int j, float cotangent)
+            {
+                long key = (long)Math.Min(i, j) * count + Math.Max(i, j);
+                edges[key] = (edges.TryGetValue(key, out double v) ? v : 0) + .5 * Mathf.Clamp(cotangent, 0f, MaxCotangent);
+            }
             var mass = new double[count];
             for (int t = 0; t + 2 < triangles.Length; t += 3)
             {
@@ -54,13 +61,13 @@ namespace Orbiters.ReFit
                 double area = Vector3.Cross(pb - pa, pc - pa).magnitude * .5;
                 mass[a] += area / 3; mass[b] += area / 3; mass[c] += area / 3;
                 // Each edge weighed by the cotangent of the angle opposite it.
-                AddEdge(edges, b, c, Cotangent(pb, pa, pc));
-                AddEdge(edges, c, a, Cotangent(pc, pb, pa));
-                AddEdge(edges, a, b, Cotangent(pa, pc, pb));
+                AddEdge(b, c, Cotangent(pb, pa, pc));
+                AddEdge(c, a, Cotangent(pc, pb, pa));
+                AddEdge(a, b, Cotangent(pa, pc, pb));
             }
             // L as adjacency (positive semi-definite: the diagonal is the sum of the edge weights, off-diagonal minus them).
             var degree = new int[count + 1];
-            foreach (var pair in edges) { degree[(int)(pair.Key >> 32)]++; degree[(int)(pair.Key & 0xffffffff)]++; }
+            foreach (var pair in edges) { degree[(int)(pair.Key / count)]++; degree[(int)(pair.Key % count)]++; }
             var adjacencyStart = new int[count + 1];
             for (int i = 0; i < count; i++) adjacencyStart[i + 1] = adjacencyStart[i] + degree[i];
             var adjacencyNode = new int[adjacencyStart[count]];
@@ -69,7 +76,7 @@ namespace Orbiters.ReFit
             var diagonal = new double[count];
             foreach (var pair in edges)
             {
-                int i = (int)(pair.Key >> 32), j = (int)(pair.Key & 0xffffffff);
+                int i = (int)(pair.Key / count), j = (int)(pair.Key % count);
                 double w = Math.Max(MinEdgeWeight, pair.Value);
                 adjacencyNode[fill[i]] = j; adjacencyWeight[fill[i]++] = w;
                 adjacencyNode[fill[j]] = i; adjacencyWeight[fill[j]++] = w;
@@ -89,19 +96,24 @@ namespace Orbiters.ReFit
             int n = unknowns.Length;
 
             // Rows of Q = L + L M⁻¹ L for the unknowns: L_i + sum over k of L_ik / M_k * L_k (k = i and its neighbours).
-            var row = new Dictionary<int, double>(64);
+            // A row's columns in the order they are first met, their sums, and the last row (one based) each column was met in.
+            var row = new List<int>();
+            var sums = new double[count];
+            var metIn = new int[count];
             var qColumns = new List<int>(n * 24);
             var qValues = new List<double>(n * 24);
             qStart = new int[n + 1];
             qSplit = new int[n];
             qDiagonal = new double[n];
-            var unknownEntries = new List<KeyValuePair<int, double>>();
-            var knownEntries = new List<KeyValuePair<int, double>>();
             for (int u = 0; u < n; u++)
             {
-                int i = unknowns[u];
+                int i = unknowns[u], met = u + 1;
                 row.Clear();
-                void Add(int column, double value) => row[column] = (row.TryGetValue(column, out double v) ? v : 0) + value;
+                void Add(int column, double value)
+                {
+                    if (metIn[column] != met) { metIn[column] = met; sums[column] = 0; row.Add(column); }
+                    sums[column] += value;
+                }
                 Add(i, diagonal[i]);
                 for (int e = adjacencyStart[i]; e < adjacencyStart[i + 1]; e++) Add(adjacencyNode[e], -adjacencyWeight[e]);
                 double scale = diagonal[i] / mass[i];
@@ -114,16 +126,13 @@ namespace Orbiters.ReFit
                     Add(k, s * diagonal[k]);
                     for (int f = adjacencyStart[k]; f < adjacencyStart[k + 1]; f++) Add(adjacencyNode[f], -s * adjacencyWeight[f]);
                 }
-                Split(row, unknownOf, unknownEntries, knownEntries);
                 qStart[u] = qColumns.Count;
-                foreach (var entry in unknownEntries)
-                {
-                    int column = unknownOf[entry.Key];
-                    if (column == u) qDiagonal[u] = entry.Value;
-                    qColumns.Add(column); qValues.Add(entry.Value);
-                }
+                foreach (int column in row)
+                    if (sums[column] != 0 && unknownOf[column] >= 0) { qColumns.Add(unknownOf[column]); qValues.Add(sums[column]); }
+                qDiagonal[u] = sums[i];
                 qSplit[u] = qColumns.Count;
-                foreach (var entry in knownEntries) { qColumns.Add(entry.Key); qValues.Add(entry.Value); }
+                foreach (int column in row)
+                    if (sums[column] != 0 && unknownOf[column] < 0) { qColumns.Add(column); qValues.Add(sums[column]); }
             }
             qStart[n] = qColumns.Count;
             qColumn = qColumns.ToArray();
@@ -185,23 +194,7 @@ namespace Orbiters.ReFit
             }
         }
 
-        private static void Split(Dictionary<int, double> row, int[] unknownOf, List<KeyValuePair<int, double>> unknownEntries, List<KeyValuePair<int, double>> knownEntries)
-        {
-            unknownEntries.Clear();
-            knownEntries.Clear();
-            foreach (var pair in row)
-            {
-                if (pair.Value == 0) continue;
-                if (unknownOf[pair.Key] >= 0) unknownEntries.Add(pair); else knownEntries.Add(pair);
-            }
-        }
 
-        private static void AddEdge(Dictionary<long, double> edges, int i, int j, float cotangent)
-        {
-            if (i > j) { int s = i; i = j; j = s; }
-            long key = ((long)i << 32) | (uint)j;
-            edges[key] = (edges.TryGetValue(key, out double v) ? v : 0) + .5 * Mathf.Clamp(cotangent, 0f, MaxCotangent);
-        }
 
         // Cotangent of the angle at p between p→a and p→b.
         private static float Cotangent(Vector3 a, Vector3 p, Vector3 b)

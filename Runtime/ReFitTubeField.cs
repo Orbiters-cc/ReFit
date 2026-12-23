@@ -28,7 +28,7 @@ namespace Orbiters.ReFit
             public Vector3[] tangent;
             public Vector3[] offset;
             public Vector3[] original;
-            public int[] triangles;
+            public readonly List<int> triangles = new List<int>();
         }
 
         private ReFitTubeField(int count) { groups = new bool[count]; }
@@ -37,21 +37,13 @@ namespace Orbiters.ReFit
         {
             var result = new ReFitTubeField(asset.GroupCount);
             if (!enabled || asset.groupAdjacency == null) return result;
-            var visited = new bool[asset.GroupCount];
-            var edges = new Dictionary<long, int>();
-            var faces = new int[asset.GroupCount];
-            for (int t = 0; t < asset.triangles.Length; t += 3)
-            {
-                faces[asset.groupOfVertex[asset.triangles[t]]]++;
-                for (int j = 0; j < 3; j++)
-                {
-                    int a = asset.groupOfVertex[asset.triangles[t + j]];
-                    int b = asset.groupOfVertex[asset.triangles[t + (j + 1) % 3]];
-                    long key = Edge(a, b);
-                    edges.TryGetValue(key, out int count);
-                    edges[key] = count + 1;
-                }
-            }
+            int groupCount = asset.GroupCount;
+            var visited = new bool[groupCount];
+            var uneven = asset.UnevenGroups();
+            var faces = new int[groupCount];
+            for (int t = 0; t < asset.triangles.Length; t += 3) faces[asset.groupOfVertex[asset.triangles[t]]]++;
+            var ringOf = new Ring[groupCount];
+            var indexInRing = new int[groupCount];
             for (int seed = 0; seed < visited.Length; seed++)
             {
                 if (visited[seed]) continue;
@@ -62,10 +54,10 @@ namespace Orbiters.ReFit
                 while (queue.Count > 0)
                 {
                     int g = queue.Dequeue(); component.Add(g); faceCount += faces[g];
+                    if (uneven[g]) closed = false;
                     foreach (int n in asset.groupAdjacency[g])
                     {
                         if (g < n) edgeCount++;
-                        if (!edges.TryGetValue(Edge(g, n), out int count) || count != 2) closed = false;
                         if (!visited[n]) { visited[n] = true; queue.Enqueue(n); }
                     }
                 }
@@ -74,7 +66,18 @@ namespace Orbiters.ReFit
                 var ring = TryBuildRing(asset, component);
                 if (ring == null) continue;
                 result.rings.Add(ring);
-                foreach (int g in component) result.groups[g] = true;
+                for (int i = 0; i < component.Count; i++)
+                {
+                    result.groups[component[i]] = true;
+                    ringOf[component[i]] = ring;
+                    indexInRing[component[i]] = i;
+                }
+            }
+            if (result.Count == 0) return result;
+            for (int v = 0; v < asset.triangles.Length; v++)
+            {
+                int g = asset.groupOfVertex[asset.triangles[v]];
+                ringOf[g]?.triangles.Add(indexInRing[g]);
             }
             return result;
         }
@@ -170,7 +173,7 @@ namespace Orbiters.ReFit
         {
             var points = new Vector3[ring.groups.Length];
             for (int i = 0; i < points.Length; i++) points[i] = Position(ring, coefficients, i);
-            for (int t = 0; t < ring.triangles.Length; t += 3)
+            for (int t = 0; t < ring.triangles.Count; t += 3)
             {
                 int a = ring.triangles[t], b = ring.triangles[t + 1], c = ring.triangles[t + 2];
                 var oldNormal = Vector3.Cross(ring.original[b] - ring.original[a], ring.original[c] - ring.original[a]);
@@ -264,17 +267,6 @@ namespace Orbiters.ReFit
                 maxOffset = Mathf.Max(maxOffset, ring.offset[i].magnitude);
             }
             if (maxOffset > minRadius * 0.25f) return null;
-            var local = new Dictionary<int, int>(count);
-            for (int i = 0; i < count; i++) local[component[i]] = i;
-            var triangles = new List<int>();
-            for (int t = 0; t < asset.triangles.Length; t += 3)
-            {
-                if (!local.TryGetValue(asset.groupOfVertex[asset.triangles[t]], out int a)) continue;
-                triangles.Add(a);
-                triangles.Add(local[asset.groupOfVertex[asset.triangles[t + 1]]]);
-                triangles.Add(local[asset.groupOfVertex[asset.triangles[t + 2]]]);
-            }
-            ring.triangles = triangles.ToArray();
             return ring;
         }
 
@@ -328,7 +320,5 @@ namespace Orbiters.ReFit
             }
             return inverse;
         }
-
-        private static long Edge(int a, int b) => ((long)Math.Min(a, b) << 32) | (uint)Math.Max(a, b);
     }
 }

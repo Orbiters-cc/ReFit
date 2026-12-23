@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using Orbiters.Toolkit.Meshes;
 
@@ -234,10 +235,10 @@ namespace Orbiters.ReFit
                     legs.Add(leg);
                     if (map == stage.sourceHumanMap) sourceThighs.Add(leg);
                 }
-            foreach (var renderer in stage.stagingRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
-                foreach (var entry in HumanoidBoneMapper.MatchBonesByName(renderer.bones, stage.sourceRoot.transform))
-                    if (entry.Key != null && entry.Value != null && sourceThighs.Contains(entry.Value))
-                        legs.Add(entry.Key);
+            // Every renderer's bones in one match: the source's names are read once, not once per renderer.
+            var staged = stage.stagingRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true).SelectMany(renderer => renderer.bones);
+            foreach (var entry in HumanoidBoneMapper.MatchBonesByName(staged, stage.sourceRoot.transform))
+                if (entry.Value != null && sourceThighs.Contains(entry.Value)) legs.Add(entry.Key);
             var root = stage.targetRoot.transform;
             var previous = new Dictionary<Transform, Quaternion>();
             foreach (var leg in legs)
@@ -533,6 +534,8 @@ namespace Orbiters.ReFit
 
         private static Vector3 SkinDirection(Vector3 direction, BoneWeight weight, Matrix4x4[] matrices, bool normalize)
         {
+            // Most of a blendshape's deltas.
+            if (direction.x == 0f && direction.y == 0f && direction.z == 0f) return Vector3.zero;
             Vector3 result = Vector3.zero;
             float total = 0f;
             AccumulateDirection(ref result, ref total, direction, weight.boneIndex0, weight.weight0, matrices);

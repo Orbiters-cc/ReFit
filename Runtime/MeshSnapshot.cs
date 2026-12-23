@@ -378,8 +378,9 @@ namespace Orbiters.ReFit
                     }
                 }
             }
-            foreach (int v in corners)
+            Parallel.For(0, corners.Count, corner =>
             {
+                int v = corners[corner];
                 var sum = Vector3.zero;
                 for (int e = surface.triangleStart[v]; e < surface.triangleStart[v + 1]; e++)
                 {
@@ -389,7 +390,7 @@ namespace Orbiters.ReFit
                 }
                 var unit = Unit(sum);
                 normals[v] = unit != Vector3.zero ? unit : Vector3.up;
-            }
+            });
             var snap = new MeshSnapshot
             {
                 localVertices = vertices,
@@ -402,15 +403,10 @@ namespace Orbiters.ReFit
                 baseNormals = normals,
             };
             var faceNormals = (Vector3[])rest.FaceNormals.Clone();
-            var done = new bool[faceNormals.Length];
-            foreach (int v in corners)
-                for (int e = surface.triangleStart[v]; e < surface.triangleStart[v + 1]; e++)
-                {
-                    int t = surface.trianglesOf[e];
-                    if (done[t]) continue;
-                    done[t] = true;
-                    faceNormals[t] = snap.ComputeFaceNormal(t);
-                }
+            Parallel.For(0, faceNormals.Length, t =>
+            {
+                if (marked[triangles[t * 3]] || marked[triangles[t * 3 + 1]] || marked[triangles[t * 3 + 2]]) faceNormals[t] = snap.ComputeFaceNormal(t);
+            });
             snap.FaceNormals = faceNormals;
             return snap;
         }

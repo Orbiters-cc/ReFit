@@ -35,16 +35,19 @@ namespace Orbiters.ReFit.Editor.Tests
                 string.Join("; ", spots.Take(6).Select(s => $"{s.what} {s.weight:F1} at {s.at:F3}"));
         }
 
-        public static Result Measure(Mesh sourceBody, Mesh authored, Mesh body, Mesh fitted)
+        /// <param name="placed">The clothing was made for yet another body and only placed on this one: what its skin covers there was
+        /// never meant to be covered, so all fabric under skin that is in sight counts.</param>
+        public static Result Measure(Mesh sourceBody, Mesh authored, Mesh body, Mesh fitted, bool placed)
         {
             var tris = fitted.triangles;
             var a = authored.vertices;
             var f = fitted.vertices;
             int count = tris.Length / 3;
             Vector3[] seenA = new Vector3[count], seenF = new Vector3[count];
-            var openA = Sight(sourceBody, a, tris, seenA, null);
+            var openA = Sight(sourceBody, a, tris, seenA, null, null);
+            var openOver = new float[count];
             var under = new bool[count];
-            var openF = Sight(body, f, tris, seenF, under);
+            var openF = Sight(body, f, tris, seenF, under, openOver);
             Vector3 Normal(Vector3[] v, int t) => Vector3.Cross(v[tris[t * 3 + 1]] - v[tris[t * 3]], v[tris[t * 3 + 2]] - v[tris[t * 3]]);
             Vector3 Centre(Vector3[] v, int t) => (v[tris[t * 3]] + v[tris[t * 3 + 1]] + v[tris[t * 3 + 2]]) / 3f;
             var flaws = new List<(int face, float weight, string what)>();
@@ -54,7 +57,7 @@ namespace Orbiters.ReFit.Editor.Tests
                 float area = Normal(f, t).magnitude * .5e4f, was = Normal(a, t).magnitude * .5e4f;
                 if (openF[t] >= InSight) result.visibleCm2 += area;
                 // Weighed by its authored area: a spike's huge triangles must not count more than the hole they fill.
-                if (openA[t] >= InSight && under[t]) { result.pokeCm2 += was; flaws.Add((t, was, "poke")); }
+                if (under[t] && (placed ? openOver[t] : openA[t]) >= InSight) { result.pokeCm2 += was; flaws.Add((t, was, "poke")); }
                 if (openF[t] < InSight || was <= 1e-4f) continue;
                 Stretch(a, f, tris, t, out float least, out float most);
                 if (most <= StretchMost && least >= StretchLeast) continue;
@@ -98,7 +101,7 @@ namespace Orbiters.ReFit.Editor.Tests
                 {
                     at += Centre(f, x.face) * x.weight; authoredAt += Centre(a, x.face) * x.weight;
                     // Skin come through hides its fabric: seen from where the fabric was.
-                    from += (x.what == "poke" ? seenA[x.face] : seenF[x.face]) * x.weight;
+                    from += (x.what == "poke" ? (seenA[x.face] != Vector3.zero ? seenA[x.face] : Normal(f, x.face).normalized) : seenF[x.face]) * x.weight;
                 }
                 result.spots.Add((at / total, authoredAt / total, from.sqrMagnitude > 1e-8f ? from.normalized : Vector3.forward, total,
                     near.GroupBy(x => x.what).OrderByDescending(g => g.Sum(x => x.weight)).First().Key));
@@ -108,7 +111,7 @@ namespace Orbiters.ReFit.Editor.Tests
         }
 
         // The share of the directions out of each face's front that see out, and their mean; the faces with skin just over them.
-        private static float[] Sight(Mesh body, Vector3[] cloth, int[] tris, Vector3[] mean, bool[] under)
+        private static float[] Sight(Mesh body, Vector3[] cloth, int[] tris, Vector3[] mean, bool[] under, float[] openOver)
         {
             var skin = MeshSnapshot.FromWorld(body.vertices, body.triangles, false);
             var skinIndex = MeshSnapshot.BuildIndex(skin);
@@ -116,6 +119,19 @@ namespace Orbiters.ReFit.Editor.Tests
             var fabric = MeshSnapshot.BuildIndex(MeshSnapshot.FromWorld(cloth, tris, false));
             var directions = Sphere(196);
             var open = new float[tris.Length / 3];
+            float Open(Vector3 from, Vector3 n, out Vector3 toward)
+            {
+                int tried = 0, clear = 0;
+                toward = Vector3.zero;
+                foreach (var d in directions)
+                {
+                    if (Vector3.Dot(d, n) < .15f) continue;
+                    tried++;
+                    if (skinIndex.Raycast(from, d, 3f).Found || fabric.Raycast(from, d, 3f).Found) continue;
+                    clear++; toward += d;
+                }
+                return tried > 0 ? (float)clear / tried : 0f;
+            }
             Parallel.For(0, open.Length, t =>
             {
                 Vector3 p0 = cloth[tris[t * 3]], p1 = cloth[tris[t * 3 + 1]], p2 = cloth[tris[t * 3 + 2]];
@@ -127,16 +143,10 @@ namespace Orbiters.ReFit.Editor.Tests
                     // Under skin: the first skin out of the fabric's front, near, is met from its inside.
                     var over = skinIndex.Raycast(origin, n, PokeReach);
                     under[t] = over.Found && Vector3.Dot(skinNormals[over.TriangleOrNone], n) > 0f;
+                    // The skin that hides it may itself be out of sight (under a mane, between the legs).
+                    if (under[t]) openOver[t] = Open(origin + n * (over.Distance + .0004f), n, out _);
                 }
-                int tried = 0, clear = 0;
-                foreach (var d in directions)
-                {
-                    if (Vector3.Dot(d, n) < .15f) continue;
-                    tried++;
-                    if (skinIndex.Raycast(origin, d, 3f).Found || fabric.Raycast(origin, d, 3f).Found) continue;
-                    clear++; mean[t] += d;
-                }
-                open[t] = tried > 0 ? (float)clear / tried : 0f;
+                open[t] = Open(origin, n, out mean[t]);
             });
             return open;
         }

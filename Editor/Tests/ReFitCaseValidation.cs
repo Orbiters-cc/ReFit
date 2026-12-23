@@ -586,7 +586,7 @@ namespace Orbiters.ReFit.Editor.Tests
                             // At rest the clothing moves only by the refit; posed, its own and the transferred skinning differ too.
                             if (pose == "rest")
                             {
-                                metrics.seen = ReFitVisibleFlaws.Measure(sourceBody, original, body, fitted);
+                                metrics.seen = ReFitVisibleFlaws.Measure(sourceBody, original, body, fitted, setup.placed);
                                 lines.Add("rest " + metrics.seen);
                                 if (render != "none") ReFitVisibleFlaws.Draw(Output + label + "-flaws.png", metrics.seen, sourceBody, original, body, fitted);
                                 metrics.spikes = Spikes(original, fitted, SpikeThreshold, out metrics.spikeMm, out string spikeText);
@@ -625,7 +625,7 @@ namespace Orbiters.ReFit.Editor.Tests
                                 var bare = Bake(fixture.clothing, comp.mesh, outputBones, Mirrored(comp, bareWeights, null)); owned.Add(bare);
                                 var bareMetrics = Measure(sourceBody, original, bareBody, bare, out string bareText);
                                 bareMetrics.under3mm = Under(bareBody, bare, out bareMetrics.underWorstMm);
-                                bareMetrics.seen = ReFitVisibleFlaws.Measure(sourceBody, original, bareBody, bare);
+                                bareMetrics.seen = ReFitVisibleFlaws.Measure(sourceBody, original, bareBody, bare, setup.placed);
                                 lines.Add("rest without the followed shapes " + bareMetrics.seen);
                                 if (render != "none") ReFitVisibleFlaws.Draw(Output + label + "-flaws-bare.png", bareMetrics.seen, sourceBody, original, bareBody, bare);
                                 result.metrics["rest-bare"] = bareMetrics;
@@ -670,7 +670,7 @@ namespace Orbiters.ReFit.Editor.Tests
                                 shapedText += $"; under the body>3mm={shapedMetrics.under3mm} (worst {shapedMetrics.underWorstMm:F1}mm)";
                                 if (pose == "rest")
                                 {
-                                    shapedMetrics.seen = ReFitVisibleFlaws.Measure(sourceBody, original, shapedBody, shaped);
+                                    shapedMetrics.seen = ReFitVisibleFlaws.Measure(sourceBody, original, shapedBody, shaped, setup.placed);
                                     lines.Add("rest shaped " + shapedMetrics.seen);
                                     if (render != "none") ReFitVisibleFlaws.Draw(Output + label + "-flaws-shape.png", shapedMetrics.seen, sourceBody, original, shapedBody, shaped);
                                 }

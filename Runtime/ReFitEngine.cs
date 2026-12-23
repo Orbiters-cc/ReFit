@@ -3797,17 +3797,17 @@ namespace Orbiters.ReFit
             var tangentsIn = asset.baseTangents;
             var normals = new Vector3[n];
             var tangents = tangentsIn != null ? new Vector3[n] : null;
-            for (int i = 0; i < n; i++)
+            Parallel.For(0, n, i =>
             {
-                if (weldedBefore[i] == weldedAfter[i]) continue;
+                if (weldedBefore[i] == weldedAfter[i]) return;
                 var under = baseDeltas == null ? Quaternion.identity : Quaternion.FromToRotation(weldedRest[i], weldedBefore[i]);
                 var turn = Quaternion.FromToRotation(weldedBefore[i], weldedAfter[i]);
                 var normal = under * asset.baseNormals[i];
                 normals[i] = turn * normal - normal;
-                if (tangents == null) continue;
+                if (tangents == null) return;
                 var tangent = under * new Vector3(tangentsIn[i].x, tangentsIn[i].y, tangentsIn[i].z);
                 tangents[i] = turn * tangent - tangent;
-            }
+            });
             return (normals, tangents);
         }
 

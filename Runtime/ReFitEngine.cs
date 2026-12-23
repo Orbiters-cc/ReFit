@@ -1584,8 +1584,9 @@ namespace Orbiters.ReFit
                 ? ReFitSurfaceCoverage.Build(asset, targetBasis, primaryGroupDeltas,
                     state.assetGroupRegions, state.tubes.groups, settings, state.targetTriRegions, hidden: state.hiddenGroups,
                     carryPieces: state.madeForAnother) : null;
+            // Read by the frames alone.
             fit.layerCoverage = new List<ReFitSurfaceCoverage>();
-            for (int layer = 0; layer < state.coverageLayers.Count; layer++)
+            for (int layer = 0; state.shapes.Count > 0 && layer < state.coverageLayers.Count; layer++)
                 fit.layerCoverage.Add(ReFitSurfaceCoverage.Build(asset, state.coverageLayers[layer], primaryGroupDeltas,
                     state.assetGroupRegions, state.tubes.groups, settings, authored: state.coverageLayersAuthored[layer],
                     innerGarment: state.coverageLayerNames[layer], carryPieces: state.madeForAnother));
@@ -2042,15 +2043,16 @@ namespace Orbiters.ReFit
         // Mean distance of (a sample of) points to a surface, up to 30 cm each.
         private static float MeanDistance(Vector3[] points, MeshBvh surface)
         {
-            int step = Mathf.Max(1, points.Length / 4000), count = 0;
-            double total = 0;
-            for (int i = 0; i < points.Length; i += step)
+            int step = Mathf.Max(1, points.Length / 4000);
+            var distances = new float[(points.Length + step - 1) / step];
+            Parallel.For(0, distances.Length, i =>
             {
-                var hit = surface.ClosestPoint(points[i], .3f);
-                total += hit.Found ? hit.Distance : .3f;
-                count++;
-            }
-            return count > 0 ? (float)(total / count) : 0f;
+                var hit = surface.ClosestPoint(points[i * step], .3f);
+                distances[i] = hit.Found ? hit.Distance : .3f;
+            });
+            double total = 0;
+            foreach (float distance in distances) total += distance;
+            return distances.Length > 0 ? (float)(total / distances.Length) : 0f;
         }
 
         // Two bodies whose vertices lie within this of each other (same topology) are the same body.

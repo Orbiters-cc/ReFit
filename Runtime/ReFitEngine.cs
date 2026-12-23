@@ -438,6 +438,7 @@ namespace Orbiters.ReFit
             // Burst meets them, under the progress bar; MeshBvh.WarmUp): no result of the run mixes managed and Burst code.
             ReFitRegistrationLoops.WarmUp();
             ReFitFieldLoops.WarmUp();
+            WeightInpainting.WarmUp();
             if (!MeshBvh.WarmUp())
                 report.Warn("burst-off", "Burst compilation is off (Jobs > Burst) or failed: ReFit runs slower, and its surface queries may round differently, so results can differ slightly from a machine with Burst on.");
 

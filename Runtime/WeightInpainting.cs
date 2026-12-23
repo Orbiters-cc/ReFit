@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Unity.Burst;
 using UnityEngine;
 
 namespace Orbiters.ReFit
@@ -241,58 +242,97 @@ namespace Orbiters.ReFit
             return converged;
         }
 
-        // Jacobi-preconditioned conjugate gradients over one part's rows, from x; true when converged.
-        private static bool Conjugate(int[] members, double[] values, int[] start, int[] split, int[] column, double[] value, double[] diagonal,
+        private static unsafe bool Conjugate(int[] members, double[] values, int[] start, int[] split, int[] column, double[] value, double[] diagonal,
             double[] x, double[] b, double[] r, double[] z, double[] d, double[] q, int maxIterations, double tolerance)
         {
-            double norm = 0, rz = 0;
-            foreach (int u in members)
+            fixed (int* pmembers = members, pstart = start, psplit = split, pcolumn = column)
+            fixed (double* pvalues = values, pvalue = value, pdiagonal = diagonal, px = x, pb = b, pr = r, pz = z, pd = d, pq = q)
+                return (managed
+                    ? WeightInpaintingKernels.Code.Conjugate(pmembers, members.Length, pvalues, pstart, psplit, pcolumn, pvalue, pdiagonal, px, pb, pr, pz, pd, pq, maxIterations, tolerance)
+                    : WeightInpaintingKernels.Conjugate(pmembers, members.Length, pvalues, pstart, psplit, pcolumn, pvalue, pdiagonal, px, pb, pr, pz, pd, pq, maxIterations, tolerance)) != 0;
+        }
+
+        /// <summary>Tests comparing the two ways to the solve: run by Mono instead of the Burst entry.</summary>
+        internal static bool managed;
+
+        /// <summary>The entry once, over no node, on this thread (see <see cref="ReFitRegistrationLoops.WarmUp"/>).</summary>
+        public static unsafe void WarmUp() =>
+            WeightInpaintingKernels.Conjugate(null, 0, null, null, null, null, null, null, null, null, null, null, null, null, 0, 0);
+    }
+
+    /// <summary>
+    /// The inpainting's solve, written once and reached through Burst or Mono with the same bits: doubles only, Strict, in a
+    /// fixed order (see <see cref="ReFitRegistrationKernels"/>).
+    /// </summary>
+    [BurstCompile]
+    internal static unsafe class WeightInpaintingKernels
+    {
+        [BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard, CompileSynchronously = true)]
+        public static int Conjugate(int* members, int memberCount, double* values, int* start, int* split, int* column, double* value, double* diagonal,
+            double* x, double* b, double* r, double* z, double* d, double* q, int maxIterations, double tolerance) =>
+            Code.Conjugate(members, memberCount, values, start, split, column, value, diagonal, x, b, r, z, d, q, maxIterations, tolerance);
+
+        internal static class Code
+        {
+            /// <summary>Jacobi-preconditioned conjugate gradients over one part's rows, from x; 1 when converged.</summary>
+            public static int Conjugate(int* members, int memberCount, double* values, int* start, int* split, int* column, double* value, double* diagonal,
+                double* x, double* b, double* r, double* z, double* d, double* q, int maxIterations, double tolerance)
             {
-                double sum = 0;
-                for (int e = split[u]; e < start[u + 1]; e++) sum -= value[e] * values[column[e]];
-                b[u] = sum;
-                norm += sum * sum;
-            }
-            if (norm < 1e-30) { foreach (int u in members) x[u] = 0; return true; }
-            foreach (int u in members)
-            {
-                double ax = 0;
-                for (int e = start[u]; e < split[u]; e++) ax += value[e] * x[column[e]];
-                r[u] = b[u] - ax;
-                double diag = diagonal[u] > 0 ? diagonal[u] : 1;
-                z[u] = r[u] / diag;
-                d[u] = z[u];
-                rz += r[u] * z[u];
-            }
-            double limit = norm * tolerance;
-            for (int iteration = 0; iteration < maxIterations; iteration++)
-            {
-                double dq = 0;
-                foreach (int u in members)
+                double norm = 0, rz = 0;
+                for (int m = 0; m < memberCount; m++)
                 {
+                    int u = members[m];
                     double sum = 0;
-                    for (int e = start[u]; e < split[u]; e++) sum += value[e] * d[column[e]];
-                    q[u] = sum;
-                    dq += d[u] * sum;
+                    for (int e = split[u]; e < start[u + 1]; e++) sum -= value[e] * values[column[e]];
+                    b[u] = sum;
+                    norm += sum * sum;
                 }
-                // Exactly converged (no direction left), or lost to rounding.
-                if (dq <= 0) return rz <= 0;
-                double alpha = rz / dq, residual = 0, next = 0;
-                foreach (int u in members)
+                if (norm < 1e-30)
                 {
-                    x[u] += alpha * d[u];
-                    r[u] -= alpha * q[u];
-                    residual += r[u] * r[u];
-                    double diag = diagonal[u] > 0 ? diagonal[u] : 1;
-                    z[u] = r[u] / diag;
-                    next += r[u] * z[u];
+                    for (int m = 0; m < memberCount; m++) x[members[m]] = 0;
+                    return 1;
                 }
-                if (residual < limit) return true;
-                double beta = next / rz;
-                rz = next;
-                foreach (int u in members) d[u] = z[u] + beta * d[u];
+                for (int m = 0; m < memberCount; m++)
+                {
+                    int u = members[m];
+                    double ax = 0;
+                    for (int e = start[u]; e < split[u]; e++) ax += value[e] * x[column[e]];
+                    r[u] = b[u] - ax;
+                    z[u] = r[u] / (diagonal[u] > 0 ? diagonal[u] : 1);
+                    d[u] = z[u];
+                    rz += r[u] * z[u];
+                }
+                double limit = norm * tolerance;
+                for (int iteration = 0; iteration < maxIterations; iteration++)
+                {
+                    double dq = 0;
+                    for (int m = 0; m < memberCount; m++)
+                    {
+                        int u = members[m];
+                        double sum = 0;
+                        for (int e = start[u]; e < split[u]; e++) sum += value[e] * d[column[e]];
+                        q[u] = sum;
+                        dq += d[u] * sum;
+                    }
+                    // Exactly converged (no direction left), or lost to rounding.
+                    if (dq <= 0) return rz <= 0 ? 1 : 0;
+                    double alpha = rz / dq, residual = 0, next = 0;
+                    for (int m = 0; m < memberCount; m++)
+                    {
+                        int u = members[m];
+                        x[u] += alpha * d[u];
+                        r[u] -= alpha * q[u];
+                        residual += r[u] * r[u];
+                        z[u] = r[u] / (diagonal[u] > 0 ? diagonal[u] : 1);
+                        next += r[u] * z[u];
+                    }
+                    if (residual < limit) return 1;
+                    double beta = next / rz;
+                    rz = next;
+                    for (int m = 0; m < memberCount; m++) d[members[m]] = z[members[m]] + beta * d[members[m]];
+                }
+                return 0;
             }
-            return false;
         }
     }
 }

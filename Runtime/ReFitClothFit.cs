@@ -266,7 +266,8 @@ namespace Orbiters.ReFit
                 BuildElastic(authoredSurface, authoredIndex, sourceIndex, samples, weights, skin.motion, skinTrust, motions);
                 BuildSolid(target, main, unmatched, covered);
                 BuildPoints(made, source, resized ? sourceIndex : MeshSnapshot.BuildIndex(source, CoveredTriangles(source, sourceCovered)), sourceTriangleMasks,
-                    registered, targetIndex);
+                    registered, targetIndex, resized ? FabricUp(authoredSurface, authoredIndex) : null);
+                if (resized) Lift(motions);
                 candidates = SkinGaps(candidates, counterpartPoint, counterpartNormal, sunk, authoredSurface, authoredIndex);
                 return Drape(authored, motions, target, solidIndex, candidates, Array.ConvertAll(points, p => p.gap), skinGap,
                     Array.ConvertAll(points, p => p.lack + p.apart), skinLack, Array.ConvertAll(points, p => p.motion),

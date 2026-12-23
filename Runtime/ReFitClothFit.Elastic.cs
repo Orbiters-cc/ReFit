@@ -19,8 +19,11 @@ namespace Orbiters.ReFit
         private const float HoldReach = .04f, Disagreement = .008f, LeastTrust = .02f;
         // Contacts: how far a point of the fabric may lie under its skin, how far out of the skin its fabric is looked for.
         private const float SunkReach = .08f;
-        // A contact asks for no more than the skin moved otherwise than the fabric, and this much: more is other skin or other fabric.
-        private const float Slack = .004f;
+        // A contact asks the fabric for no more than the motion of its skin, what the fabric lacked of its room as made, and this
+        // much: more is other skin or other fabric. Fabric sliding along the skin adds this part of the slide, up to a limit.
+        private const float Slack = .004f, SlideShare = .25f, MostSlide = .01f;
+        // How far under covered skin its fabric is looked for.
+        private const float DeepReach = .15f;
         // Coarse fabric sags into covered skin this far between its vertices.
         private const float Sag = .004f;
         // A contact's stiffness per area of fabric or skin, and the least of one.
@@ -123,7 +126,7 @@ namespace Orbiters.ReFit
 
         // The points of the fabric over the skin they were made on, and the room each keeps.
         private void BuildPoints(SurfaceBinding[] bindings, MeshSnapshot source, MeshBvh sourceIndex, int[] sourceMasks, MeshSnapshot registered,
-            MeshBvh targetIndex)
+            MeshBvh targetIndex, Vector3[] up)
         {
             var made = new FabricPoint[groupCount + groupTriangles.Length / 3];
             var known = new bool[made.Length];
@@ -132,9 +135,7 @@ namespace Orbiters.ReFit
             {
                 ref var p = ref made[i];
                 float gap = Gap(at, p.madeOut, p.mask, source, sourceIndex, sourceMasks, out _, out _, out bool over);
-                // Resized clothing deeper in its body than looked for comes out of it all the same.
-                if (!over && !resized) return;
-                if (!over) gap = -SunkReach;
+                if (!over) return;
                 p.gap = resized ? Mathf.Clamp(gap, least, MaxClearance) : Mathf.Min(gap, MaxClearance);
                 p.lack = Mathf.Max(0f, p.gap - gap);
                 known[i] = true;
@@ -143,10 +144,18 @@ namespace Orbiters.ReFit
             {
                 if (bindings == null || !bindings[g].valid || detailOf[g] >= 0 && details[detailOf[g]].Count < 3) return;
                 int t = bindings[g].triangle;
-                made[g] = new FabricPoint { a = g, b = g, c = g, bary = new Vector3(1f, 0f, 0f), madeOut = source.BaryNormal(t, bindings[g].bary),
-                    outward = registered.BaryNormal(t, bindings[g].bary), mask = LimbMask(sourceMasks != null ? sourceMasks[t] : 0), area = (float)elastic.area[g] };
-                var laid = registered.BaryPoint(t, bindings[g].bary);
-                made[g].motion = laid - source.BaryPoint(t, bindings[g].bary);
+                var bary = bindings[g].bary;
+                int mask = LimbMask(sourceMasks != null ? sourceMasks[t] : 0);
+                if (resized)
+                {
+                    // Sunk past the middle of a limb, the nearest skin is the far side's: the skin turned as the fabric is its own.
+                    var own = sourceIndex.ClosestPoint(authored[g], SunkReach, SurfaceRules.Facing(source.FaceNormals, up[g], .2f, mask, sourceMasks));
+                    if (own.Found) { t = own.TriangleOrNone; bary = own.Bary; }
+                }
+                made[g] = new FabricPoint { a = g, b = g, c = g, bary = new Vector3(1f, 0f, 0f), madeOut = source.BaryNormal(t, bary),
+                    outward = registered.BaryNormal(t, bary), mask = mask, area = (float)elastic.area[g] };
+                var laid = registered.BaryPoint(t, bary);
+                made[g].motion = laid - source.BaryPoint(t, bary);
                 var on = targetIndex.ClosestPoint(laid, MaxReach);
                 made[g].apart = on.Found ? on.Distance : MaxReach;
                 Finish(g, authored[g]);
@@ -167,6 +176,26 @@ namespace Orbiters.ReFit
             var list = new List<FabricPoint>();
             for (int i = 0; i < made.Length; i++) if (known[i]) list.Add(made[i]);
             points = list.ToArray();
+        }
+
+        // The way out of each group's fabric: its normal, or against it on a lining (the fabric it lies on is on that side).
+        private Vector3[] FabricUp(MeshSnapshot surface, MeshBvh index)
+        {
+            var up = Normals(surface.worldVertices, groupTriangles, groupCount, new Vector3[groupCount]);
+            var result = new Vector3[groupCount];
+            Parallel.For(0, groupCount, g =>
+            {
+                var other = index.ClosestPoint(authored[g], TieReach, SurfaceRules.Facing(surface.FaceNormals, -up[g], .5f));
+                result[g] = other.Found && Vector3.Dot(other.Position - authored[g], up[g]) > 0f ? -up[g] : up[g];
+            });
+            return result;
+        }
+
+        // Resized clothing comes out of the skin it lies under as made with the motion of that skin, before any contact.
+        private void Lift(Vector3[] wish)
+        {
+            foreach (var p in points)
+                if (p.a == p.b && p.lack > 0f) wish[p.a] += p.outward * p.lack;
         }
 
         // The regions fabric over skin of these may lie on: of a limb, that limb and the torso, never another limb.
@@ -220,7 +249,7 @@ namespace Orbiters.ReFit
         // Skin through the clothing as made, meant to be under it: fabric turned its way lies straight beneath it, away from a hem.
         private bool Sunk(Vector3 point, Vector3 up, MeshSnapshot fabric, MeshBvh index, float[] hem)
         {
-            var hit = index.Ray(point - up * .0005f, -up, NearReach, true, SurfaceRules.Facing(fabric.FaceNormals, up, Facing));
+            var hit = index.Ray(point - up * .0005f, -up, CoverReach, true, SurfaceRules.Facing(fabric.FaceNormals, up, Facing));
             if (!hit.Found) return false;
             int t = hit.TriangleOrNone * 3;
             return hem[groupTriangles[t]] * hit.Bary.x + hem[groupTriangles[t + 1]] * hit.Bary.y + hem[groupTriangles[t + 2]] * hit.Bary.z > HemBand;
@@ -329,7 +358,7 @@ namespace Orbiters.ReFit
                     float gap = Gap(at, p.outward, p.mask, body, bodyIndex, targetMasks, out var normal, out var skin, out bool over);
                     float missing = gaps[i] - gap;
                     var moved = Displaced(p.a) * p.bary.x + Displaced(p.b) * p.bary.y + Displaced(p.c) * p.bary.z;
-                    if (missing > lacks[i] + Slack + (pointMotion[i] - moved).magnitude) { fabricHeld[i] = false; return; }
+                    if (Vector3.Dot(moved, normal) + missing > Most(pointMotion[i], normal, moved, lacks[i])) { fabricHeld[i] = false; return; }
                     fabricHeld[i] = over && missing > (fabricHeld[i] ? -Release : 0f);
                     if (!fabricHeld[i]) return;
                     fabricContacts[i] = Hold(p.a, p.b, p.c, p.bary, normal, Vector3.Dot(skin, normal) + gaps[i], p.area);
@@ -344,7 +373,7 @@ namespace Orbiters.ReFit
                     skinHeld[c] = false;
                     var facing = SurfaceRules.Facing(surface.FaceNormals, normal, Facing);
                     if (index.Ray(skin + normal * (skinGaps[c] + (held ? Release : 0f)), normal, CoverReach, true, facing).Found) return;
-                    var hit = index.Ray(skin + normal * (MaxClearance + Release), -normal, NearReach, true, facing);
+                    var hit = index.Ray(skin + normal * (MaxClearance + Release), -normal, DeepReach, true, facing);
                     if (!hit.Found) return;
                     // Past the other side of a limb is not under this skin.
                     if (hit.Distance > .01f && bodyIndex.Ray(skin - normal * .001f, -normal, hit.Distance, true, SurfaceRules.Against(bodyNormals, normal)).Found) return;
@@ -356,7 +385,8 @@ namespace Orbiters.ReFit
                         if (over != 0 && LimbMask(over) != 0 && (LimbMask(over) & skinMask[t]) == 0) return;
                     }
                     var moved = Displaced(a) * hit.Bary.x + Displaced(b) * hit.Bary.y + Displaced(d) * hit.Bary.z;
-                    if (skinGaps[c] + hit.Distance - MaxClearance - Release > skinLacks[c] + Slack + (skinMotion[c] - moved).magnitude) return;
+                    float missing = skinGaps[c] + hit.Distance - MaxClearance - Release;
+                    if (Vector3.Dot(moved, normal) + missing > Most(skinMotion[c], normal, moved, skinLacks[c])) return;
                     skinHeld[c] = true;
                     skinContacts[c] = Hold(a, b, d, hit.Bary, normal, Vector3.Dot(skin, normal) + skinGaps[c], skinArea[t]);
                 });
@@ -379,6 +409,10 @@ namespace Orbiters.ReFit
             }
 
             Vector3 Displaced(int g) => position[g] - basis[g];
+
+            // The most a contact may move the fabric along normal.
+            float Most(Vector3 motion, Vector3 normal, Vector3 moved, float lack) =>
+                Vector3.Dot(motion, normal) + lack + Slack + Mathf.Min(MostSlide, SlideShare * (motion - moved).magnitude);
 
             // The contact keeping a point of the fabric at least this far along normal.
             ReFitElasticCloth.Contact Hold(int a, int b, int c, Vector3 bary, Vector3 normal, float along, float over) => new ReFitElasticCloth.Contact
@@ -412,7 +446,7 @@ namespace Orbiters.ReFit
             lack = 0f;
             var facing = SurfaceRules.Facing(fabric.FaceNormals, up, Facing);
             if (index.Ray(point + up * gap, up, CoverReach, true, facing).Found) return true;
-            var hit = index.Ray(point + up * gap, -up, NearReach, true, facing);
+            var hit = index.Ray(point + up * gap, -up, CoverReach, true, facing);
             if (!hit.Found) return false;
             if (sunk || resized && hit.Distance < gap + Sag) { lack = hit.Distance; return true; }
             gap -= hit.Distance;

@@ -55,6 +55,14 @@ namespace Orbiters.ReFit
             this.p95Gap = p95Gap;
         }
 
+        /// <summary>A body laid onto itself: every point where it is.</summary>
+        public static ReFitBodyRegistration OntoItself(MeshSnapshot body)
+        {
+            var confidence = new float[body.worldVertices.Length];
+            for (int v = 0; v < confidence.Length; v++) confidence[v] = 1f;
+            return new ReFitBodyRegistration(body, body.worldVertices, confidence, 0f, 0f);
+        }
+
         /// <summary>
         /// Where the source skeleton carried onto the target's puts each source vertex: its skinning blended through the bones'
         /// retargets (see <c>ReFitEngine.SkeletonRetarget</c>).

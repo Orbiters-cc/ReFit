@@ -29,9 +29,10 @@ namespace Orbiters.ReFit
             /// <summary>
             /// Optional: how far above the body it was made for each surface guard sample of the authored clothing sits
             /// (<see cref="GuardSamplesPerTriangle"/> per triangle, negative inside; NaN where no body was found). Long edges of
-            /// a coarse garment sag into a curved body already as authored; the guard restores that, not more.
+            /// a coarse garment sag into a curved body already as authored; the guard restores that, not more. Measured when
+            /// the guard first asks (clothing the cloth fit drapes never does), only the samples the settings use (the others NaN).
             /// </summary>
-            public float[] authoredSampleClearance;
+            public Lazy<float[]> authoredSampleClearance;
         }
 
         /// <summary>Surface guard samples of a triangle: the centroid, then thirds and middle of each edge (ab, bc, ca).</summary>
@@ -130,7 +131,7 @@ namespace Orbiters.ReFit
             if (profile.eligibleGroups == 0)
                 return null;
             if (sourceBvh != null && asset.triangles != null && asset.worldVertices != null)
-                profile.authoredSampleClearance = AuthoredSampleClearances(asset, sourceBody, sourceBvh, settings);
+                profile.authoredSampleClearance = new Lazy<float[]>(() => AuthoredSampleClearances(asset, sourceBody, sourceBvh, settings));
             return profile;
         }
 
@@ -140,6 +141,7 @@ namespace Orbiters.ReFit
             int triangleCount = asset.triangles.Length / 3;
             var clearances = new float[triangleCount * GuardSamplesPerTriangle];
             float range = Mathf.Max(0.05f, settings.maxProjectionDistance);
+            int samples = EdgeSamples(settings);
             Parallel.For(0, triangleCount, t =>
             {
                 var a = asset.worldVertices[asset.triangles[t * 3]];
@@ -147,17 +149,18 @@ namespace Orbiters.ReFit
                 var c = asset.worldVertices[asset.triangles[t * 3 + 2]];
                 int index = t * GuardSamplesPerTriangle;
                 clearances[index] = Clearance((a + b + c) / 3f);
-                clearances[index + 1] = Clearance(Vector3.Lerp(a, b, 1f / 3f));
-                clearances[index + 2] = Clearance(Vector3.Lerp(a, b, 0.5f));
-                clearances[index + 3] = Clearance(Vector3.Lerp(a, b, 2f / 3f));
-                clearances[index + 4] = Clearance(Vector3.Lerp(b, c, 1f / 3f));
-                clearances[index + 5] = Clearance(Vector3.Lerp(b, c, 0.5f));
-                clearances[index + 6] = Clearance(Vector3.Lerp(b, c, 2f / 3f));
-                clearances[index + 7] = Clearance(Vector3.Lerp(c, a, 1f / 3f));
-                clearances[index + 8] = Clearance(Vector3.Lerp(c, a, 0.5f));
-                clearances[index + 9] = Clearance(Vector3.Lerp(c, a, 2f / 3f));
+                Edge(a, b, index + 1);
+                Edge(b, c, index + 4);
+                Edge(c, a, index + 7);
             });
             return clearances;
+
+            void Edge(Vector3 a, Vector3 b, int first)
+            {
+                clearances[first] = samples >= 2 ? Clearance(Vector3.Lerp(a, b, 1f / 3f)) : float.NaN;
+                clearances[first + 1] = samples != 2 ? Clearance(Vector3.Lerp(a, b, 0.5f)) : float.NaN;
+                clearances[first + 2] = samples >= 2 ? Clearance(Vector3.Lerp(a, b, 2f / 3f)) : float.NaN;
+            }
 
             float Clearance(Vector3 point)
             {
@@ -1691,7 +1694,7 @@ namespace Orbiters.ReFit
             bool[] allowedGroups,
             GuardSink sink)
         {
-            int samples = Mathf.Clamp(settings != null ? settings.clearanceSurfaceGuardEdgeSamples : 1, 1, 3);
+            int samples = EdgeSamples(settings);
             int violations = 0;
             if (samples >= 2)
             {
@@ -1714,9 +1717,14 @@ namespace Orbiters.ReFit
             return violations;
         }
 
-        private static float AuthoredClearance(Profile profile, int sample) =>
-            profile?.authoredSampleClearance != null && sample >= 0 && sample < profile.authoredSampleClearance.Length
-                ? profile.authoredSampleClearance[sample] : float.NaN;
+        // Samples taken along each edge: its middle (1), its thirds (2) or all three (3).
+        private static int EdgeSamples(ReFitSettings settings) => Mathf.Clamp(settings != null ? settings.clearanceSurfaceGuardEdgeSamples : 1, 1, 3);
+
+        private static float AuthoredClearance(Profile profile, int sample)
+        {
+            var clearances = profile?.authoredSampleClearance?.Value;
+            return clearances != null && sample >= 0 && sample < clearances.Length ? clearances[sample] : float.NaN;
+        }
 
         private static bool AccumulateSurfaceGuardSample(
             Vector3 point,
@@ -1960,7 +1968,7 @@ namespace Orbiters.ReFit
             float queryRange,
             float safety)
         {
-            int samples = Mathf.Clamp(settings != null ? settings.clearanceSurfaceGuardEdgeSamples : 1, 1, 3);
+            int samples = EdgeSamples(settings);
             float worst = 0f;
             if (samples >= 2)
             {

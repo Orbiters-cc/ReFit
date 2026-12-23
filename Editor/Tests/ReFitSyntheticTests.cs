@@ -30,6 +30,7 @@ namespace Orbiters.ReFit.Editor.Tests
         {
             RunCase(failures, "Drape covers a grown belly and carries a belt with the fabric under each part of it", Drape_CoversBellyAndCarriesRingLocally);
             RunCase(failures, "Drape stops when the refit is cancelled", Drape_StopsWhenCancelled);
+            RunCase(failures, "The drape takes back a lift that leaves the skin deeper", Drape_KeepsTheFitWhereLiftingMakesItDeeper);
             RunCase(failures, "Skin the drape covered is not measured against fabric deeper in the body", Drape_LiftedSkinIsNotMeasuredAgainstDeeperFabric);
             RunCase(failures, "Enclosed skin is hidden inside closed parts only, never under a fluff card", EnclosedSkin_OnlyInsideClosedParts);
             RunCase(failures, "Tiny triangles keep their face normal", FaceNormal_TinyTrianglesKeepTheirDirection);
@@ -301,6 +302,44 @@ namespace Orbiters.ReFit.Editor.Tests
             AssertLessOrEqual(pocketMoved, .0005f, "The drape moved the pocket deep in the body.");
             AssertReportDoesNotContain(report, "drape-limited",
                 "The skin the sleeve was draped over was measured against the pocket deep behind it: " + limited);
+        }
+
+        // Production report 57309 (ReFit 0.8.1): the deepest skin showed 100.7mm through the clothing before the drape and
+        // 108.6mm after it. Fabric across the skin is lifted its own way, which can take it off to the side: the skin it lay
+        // under then shows down to whatever lies deeper. Such a lift is taken back.
+        internal static void Drape_KeepsTheFitWhereLiftingMakesItDeeper()
+        {
+            var bodyVertices = new List<Vector3>(); var bodyTriangles = new List<int>();
+            AddCylinder(bodyVertices, bodyTriangles, 96, 61, -.3f, .3f, (a, y) => DeepBodyRadius);
+            var source = Snapshot(bodyVertices, bodyTriangles, false);
+            var target = Snapshot(bodyVertices, bodyTriangles, false);
+
+            // A flap standing almost across the skin at the navel, and a patch behind it. An earlier stage left the flap 30 mm
+            // inside the body and the patch 60 mm.
+            const float flapDepth = .03f, patchDepth = .06f, half = .01f, tilt = 75f * Mathf.Deg2Rad;
+            var along = new Vector3(0f, Mathf.Cos(tilt), Mathf.Sin(tilt));
+            var vertices = new List<Vector3>(); var triangles = new List<int>();
+            float flapMade = DeepBodyRadius + .02f, patchMade = DeepBodyRadius + .005f;
+            AddGrid(vertices, triangles, new Vector3(-.02f, 0f, flapMade) - along * half, new Vector3(.04f, 0f, 0f), along * (2f * half), 6);
+            int flap = vertices.Count;
+            AddGrid(vertices, triangles, new Vector3(-.004f, -.004f, patchMade), new Vector3(.008f, 0f, 0f), new Vector3(0f, .008f, 0f), 2);
+            var asset = Snapshot(vertices, triangles, true);
+            var deltas = new Vector3[asset.GroupCount];
+            for (int v = 0; v < vertices.Count; v++)
+                deltas[asset.groupOfVertex[v]] = new Vector3(0f, 0f, v < flap ? DeepBodyRadius - flapDepth - flapMade : DeepBodyRadius - patchDepth - patchMade);
+            var fitted = (Vector3[])deltas.Clone();
+            var report = new ReFitReport();
+            new ReFitDrape(asset, null, source, MeshSnapshot.BuildIndex(source), target, null, null, null, null)
+                .Apply(target, null, null, deltas, report, "flap", CancellationToken.None);
+
+            string lines = string.Join(" | ", report.messages.Select(m => m.code + " " + m.text));
+            Debug.Log("[ReFit Tests] Flap drape: " + lines);
+            AssertReportContains(report, "drape", "The drape found no skin through the flap.");
+            float moved = 0f;
+            for (int g = 0; g < deltas.Length; g++) moved = Mathf.Max(moved, (deltas[g] - fitted[g]).magnitude);
+            AssertLessOrEqual(moved, .0005f, "The fabric was lifted where that left the skin deeper out of it: " + lines);
+            AssertLessOrEqual(report.messages.Where(m => m.code == "drape-limited").Select(m => m.inside).DefaultIfEmpty(0f).Max(), flapDepth,
+                "The deepest skin is deeper than before the drape: " + lines);
         }
 
         // ---- Enclosed skin ------------------------------------------------------------------------------------------------
@@ -794,6 +833,8 @@ namespace Orbiters.ReFit.Editor.Tests
     {
         [Test] public void DrapeCoversBellyAndCarriesRingLocally() => ReFitDeterministicTestRunner.Drape_CoversBellyAndCarriesRingLocally();
         [Test] public void DrapeStopsWhenCancelled() => ReFitDeterministicTestRunner.Drape_StopsWhenCancelled();
+        [Test] public void LimitedCoverageWarnsOnlyWhenClipping() => ReFitSurfaceCoverageTests.CheckLimitedCoverageWarnsOnlyWhenClipping();
+        [Test] public void DrapeKeepsTheFitWhereLiftingMakesItDeeper() => ReFitDeterministicTestRunner.Drape_KeepsTheFitWhereLiftingMakesItDeeper();
         [Test] public void DrapeLiftedSkinIsNotMeasuredAgainstDeeperFabric() => ReFitDeterministicTestRunner.Drape_LiftedSkinIsNotMeasuredAgainstDeeperFabric();
         [Test] public void EnclosedSkinOnlyInsideClosedParts() => ReFitDeterministicTestRunner.EnclosedSkin_OnlyInsideClosedParts();
         [Test] public void FaceNormalTinyTriangles() => ReFitDeterministicTestRunner.FaceNormal_TinyTrianglesKeepTheirDirection();

@@ -22,7 +22,7 @@ namespace Orbiters.ReFit.Editor.Tests
 
         // The bounded correction aims for 10mm of room. Cloth it leaves closer than that but outside the body only fits
         // tighter than intended; only cloth left inside the surface it covers (or at it) is worth surface-coverage-limited.
-        private static void CheckLimitedCoverageWarnsOnlyWhenClipping()
+        internal static void CheckLimitedCoverageWarnsOnlyWhenClipping()
         {
             if (ReFitSurfaceCoverage.RisksClipping(.008f, .002f) || !ReFitSurfaceCoverage.RisksClipping(.022f, -.012f) ||
                 !ReFitSurfaceCoverage.RisksClipping(.0096f, .0004f) || ReFitSurfaceCoverage.RisksClipping(.0003f, -.003f))
@@ -52,6 +52,18 @@ namespace Orbiters.ReFit.Editor.Tests
                 string expected = $"Flex: clothing remains {10f:F2}mm under " + (garment == null ? "the body surface" : "inner garment 'Shirt'");
                 if (warning == null || !warning.text.StartsWith(expected, StringComparison.Ordinal))
                     throw new Exception($"Cloth left inside the surface it covers was not reported as '{expected}'. " + string.Join("\n", report.messages));
+                // The drape comes after it: what it leaves is said by the drape, once, for the finished fit (reports 57168 and
+                // 57308 said 93 and 84mm here, before a drape that left 16mm).
+                report = new ReFitReport();
+                coverage.Apply(body, motion, new Vector3[cloth.GroupCount], new Vector3[cloth.GroupCount], settings, report, "Flex", draped: true);
+                if (!report.messages.Any(m => m.code == "surface-coverage") || report.messages.Any(m => m.code == "surface-coverage-limited"))
+                    throw new Exception("Cloth the drape still has to lift was reported as left inside. " + string.Join("\n", report.messages));
+                // Skin the shape also moves aside, past the cloth's edge: beyond the cloth's plane, with no cloth under it.
+                report = new ReFitReport();
+                var aside = Enumerable.Repeat(new Vector3(.4f, 0f, .1f), body.worldVertices.Length).ToArray();
+                coverage.Apply(body, aside, new Vector3[cloth.GroupCount], new Vector3[cloth.GroupCount], settings, report, "Flex");
+                if (report.messages.Any(m => m.code == "surface-coverage-limited"))
+                    throw new Exception("Skin with no cloth under it was reported as cloth inside the body. " + string.Join("\n", report.messages));
             }
         }
 

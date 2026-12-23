@@ -21,9 +21,9 @@ namespace Orbiters.ReFit.Editor
             card.Add(share);
 
             var levelRow = SetupRow(card, "Send from");
-            var level = new SegmentedControl(OrbitersIssueReporter.LevelNames, index => reporter.MinSeverityLevel = index + 1);
+            var level = new SegmentedControl(OrbitersIssueReporter.SendLevelNames, index => reporter.SendLevel = index);
             level.AddToClassList("refit-setup__control");
-            level.SetIndex(reporter.MinSeverityLevel - 1);
+            level.SetIndex(reporter.SendLevel);
             levelRow.Add(level);
             levelRow.SetEnabled(share.value);
             share.RegisterValueChangedCallback(e =>

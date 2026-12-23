@@ -38,6 +38,8 @@ namespace Orbiters.ReFit
         // Clothing left short of its targeted clearance clips only inside the surface it covers or this close to it.
         // Farther out it only has less room than the correction aims for (RepairSafety): not worth a warning.
         internal const float ClipTolerance = .001f;
+        // How far in from the skin the fabric it was paired with is looked for.
+        private const float BehindReach = .2f;
         // A remaining shortfall below this is solver noise.
         private const float ShortTolerance = .0005f;
         private struct Support
@@ -422,17 +424,22 @@ namespace Orbiters.ReFit
 
         public static void RepairPrimary(MeshSnapshot asset, MeshSnapshot body, Vector3[] primary,
             BodyRegion[] regions, bool[] tubes, ReFitSettings settings, ReFitReport report, BodyRegion[] bodyRegions, Vector3[] authored = null,
-            bool[] hidden = null, string innerGarment = null, bool carryPieces = false, bool fitted = false, float[] legs = null)
+            bool[] hidden = null, string innerGarment = null, bool carryPieces = false, bool fitted = false, float[] legs = null, bool draped = false)
         {
             if (!settings.coverDifferentBaseBody) return;
             var coverage = Build(asset, body, primary, regions, tubes, settings, bodyRegions, authored, hidden, innerGarment, carryPieces, fitted, legs);
             if (coverage == null) return;
             var correction = new Vector3[primary.Length];
-            coverage.Apply(body, null, correction, new Vector3[primary.Length], settings, report, "different-base coverage");
+            coverage.Apply(body, null, correction, new Vector3[primary.Length], settings, report, "different-base coverage", draped);
             for (int g = 0; g < primary.Length; g++) primary[g] += correction[g];
         }
 
-        public void Apply(MeshSnapshot body, Vector3[] bodyDelta, Vector3[] deltas, Vector3[] rawDeltas, ReFitSettings settings, ReFitReport report, string label)
+        /// <param name="draped">
+        /// <see cref="ReFitDrape"/> comes after it, lifts what is still inside this surface and says what it left: what is inside
+        /// before that is no outcome of the fit, and no warning.
+        /// </param>
+        public void Apply(MeshSnapshot body, Vector3[] bodyDelta, Vector3[] deltas, Vector3[] rawDeltas, ReFitSettings settings, ReFitReport report, string label,
+            bool draped = false)
         {
             // Cross-base body and shape repairs need the same travel budget. The tighter ordinary
             // shape-transfer cap can otherwise reintroduce the clipping just removed from the base fit.
@@ -535,6 +542,20 @@ namespace Orbiters.ReFit
                 FollowPieces(deltas, original);
                 residual = 0;
                 clipping = float.PositiveInfinity;
+                MeshSnapshot fabric = null; MeshBvh fabricIndex = null;
+                // How deep the fabric lies in from the skin; null where there is none.
+                float? Behind(Vector3 skin, Vector3 normal)
+                {
+                    if (fabric == null)
+                    {
+                        for (int g = 0; g < positions.Length; g++) positions[g] = basis[g] + deltas[g];
+                        fabric = new MeshSnapshot { worldVertices = positions, triangles = triangles };
+                        fabric.CacheFaceNormals();
+                        fabricIndex = MeshSnapshot.BuildIndex(fabric);
+                    }
+                    var hit = fabricIndex.Ray(skin - normal * .0005f, -normal, BehindReach, true, SurfaceRules.Facing(fabric.FaceNormals, normal, -.35f, strict: true));
+                    return hit.Found ? hit.Distance + .0005f : (float?)null;
+                }
                 foreach (var s in supports)
                 {
                     if (bodyDelta != null && bodyDelta[s.vertex].sqrMagnitude < 1e-10f) continue;
@@ -545,7 +566,16 @@ namespace Orbiters.ReFit
                     float safety = bodyDelta != null ? s.signedGap : layer ? s.gap : Mathf.Max(LeastAt(s.vertex), s.gap);
                     float shortfall = safety - Vector3.Dot(a*s.bary.x + b*s.bary.y + c*s.bary.z - skin, n);
                     residual = Mathf.Max(residual, shortfall);
-                    if (RisksClipping(shortfall, safety - shortfall)) clipping = Mathf.Min(clipping, safety - shortfall);
+                    if (draped || !RisksClipping(shortfall, safety - shortfall)) continue;
+                    float clearance = safety - shortfall;
+                    if (clearance < -ClipTolerance)
+                    {
+                        // Inside the plane of the fabric it was paired with is not under the fabric: the two slid apart (skin below
+                        // a hem, a shape moving the skin along itself), and the plane goes on beyond the fabric.
+                        if (Behind(skin, body.worldNormals[s.vertex]) is float depth) clearance = Mathf.Max(clearance, -depth);
+                        else continue;
+                    }
+                    clipping = Mathf.Min(clipping, clearance);
                 }
             }
             for (int g = 0; g < deltas.Length; g++) max = Mathf.Max(max, (deltas[g] - original[g]).magnitude);
@@ -553,7 +583,7 @@ namespace Orbiters.ReFit
                                              (legs != null ? $" ({least * 1000:F1}mm least, {legLeast * 1000:F1}mm over the legs)" : "") + $", {corrected} constraint corrections, maximum coverage correction {max * 1000:F3}mm, last support residual {residual * 1000:F3}mm short of the targeted clearance. Support residual is not a full mesh-intersection test. " +
                                              $"(build {buildMs} ms, {passes} passes {watch.ElapsedMilliseconds} ms, of which regularizing {regularizeWatch.ElapsedMilliseconds} ms)");
             if (clipping < ClipTolerance)
-                report?.Warn("surface-coverage-limited", LimitedWarning(label, surfaceName, clipping));
+                report?.Limited("surface-coverage-limited", LimitedWarning(label, surfaceName, clipping), -clipping);
         }
 
         // The room the garment keeps over the legs: LegRoomQuantile of its supports' gaps over skin mostly the legs', between the

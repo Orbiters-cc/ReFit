@@ -276,6 +276,8 @@ namespace Orbiters.ReFit
         public string code;
         /// <summary>Human readable explanation.</summary>
         public string text;
+        /// <summary>For a measured outcome: how deep some clothing is still inside what it covers, in metres; 0 otherwise.</summary>
+        public float inside;
         public override string ToString() => $"[{severity}] {code}: {text}";
     }
 
@@ -297,6 +299,12 @@ namespace Orbiters.ReFit
 
         public void Info(string code, string text) => Add(ReFitSeverity.Info, code, text);
         public void Warn(string code, string text) => Add(ReFitSeverity.Warning, code, text);
+        /// <summary>A measured outcome: clothing the fit left <paramref name="inside"/> metres deep in what it covers.</summary>
+        public void Limited(string code, string text, float inside)
+        {
+            Warn(code, text);
+            messages[messages.Count - 1].inside = Mathf.Max(0f, inside);
+        }
         public void Error(string code, string text) => Add(ReFitSeverity.Error, code, text);
         public void Add(ReFitSeverity severity, string code, string text)
         {

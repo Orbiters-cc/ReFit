@@ -575,6 +575,7 @@ namespace Orbiters.ReFit.Editor
                 commissionHandoffLoading = false;
             });
             connection.Add(devEnvironment);
+            connection.Add(OrbitersNoticeElement.DevelopmentOnly());
             AddInlineHelp(connection, "Uses the local Orbiters API on port 4100. Production is used when disabled. This setting is shared with MCB when MCB is installed.");
 
             BuildDiagnosticsSettings();

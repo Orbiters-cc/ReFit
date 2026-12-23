@@ -1877,7 +1877,7 @@ namespace Orbiters.ReFit
             worker.tubes.Apply(asset, targetBasis, bvhTarget, worldShapeDelta, primaryGroupDeltas, groupDeltas,
                 settings, worker.Report, $"transferred '{shape.sourceName}'");
             steps.Lap("tubes");
-            coverage?.Apply(targetBasis, worldShapeDelta, groupDeltas, coverageRawDeltas, settings, worker.Report, shape.sourceName);
+            coverage?.Apply(targetBasis, worldShapeDelta, groupDeltas, coverageRawDeltas, settings, worker.Report, shape.sourceName, worker.drape != null);
             steps.Lap("coverage");
             // The drape knows only the body: the layers' coverage and the covers come after it and keep the layer order.
             worker.drape?.Apply(targetBasis, worldShapeDelta, primaryGroupDeltas, groupDeltas, worker.Report, shape.sourceName,
@@ -2028,7 +2028,7 @@ namespace Orbiters.ReFit
             }
             ReFitSurfaceCoverage.RepairPrimary(asset, targetBasis, primaryGroupDeltas,
                 state.assetGroupRegions, state.tubes.groups, settings, state.Report, state.targetTriRegions, hidden: state.hiddenGroups,
-                carryPieces: state.madeForAnother, fitted: state.clothFit != null, legs: state.targetLegShares);
+                carryPieces: state.madeForAnother, fitted: state.clothFit != null, legs: state.targetLegShares, draped: true);
             steps.Lap("coverage");
             CoverStepCaptured?.Invoke("coverage", asset, targetBasis, primaryGroupDeltas);
             if (!settings.coverDifferentBaseBody || !settings.enableClearanceCorrection) return;

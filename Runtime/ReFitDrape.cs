@@ -434,6 +434,7 @@ namespace Orbiters.ReFit
             var need = new float[groups];
             int exposed = 0, first = -1;
             float deepest = 0, firstDeepest = 0;
+            (int triangle, Vector3 bary, float missing, Vector3 direction)[] atFirst = null;
             MeshBvh index = null;
             // One more pass than pushes: it counts what the last push left.
             for (int iteration = 0; iteration <= Iterations; iteration++)
@@ -530,7 +531,7 @@ namespace Orbiters.ReFit
                 }
                 if (first < 0)
                 {
-                    first = exposed; firstDeepest = deepest;
+                    first = exposed; firstDeepest = deepest; atFirst = ((int, Vector3, float, Vector3)[])hits.Clone();
                     // No fabric is lifted farther than the skin around it needed at first.
                     for (int i = 0; i < hits.Length; i++)
                     {
@@ -562,6 +563,7 @@ namespace Orbiters.ReFit
                         if (fixedGroups[g] || details[g]) push[g] = Vector3.zero;
                 }
             }
+            int undone = KeepWhatHelped(push, atFirst, hits, ref exposed, ref deepest);
             CarryDetails(groupTriangles, asset.groupAdjacency, basis, push, details, rings, t => !details[groupTriangles[t * 3]]);
             progress?.Invoke(1f);
 
@@ -570,10 +572,93 @@ namespace Orbiters.ReFit
             if (first > 0 || largest > 0)
                 report?.Info("drape", $"{label}: {first} skin vertices showed through the clothing (deepest {firstDeepest * 1000:F1}mm); " +
                                       $"draped the fabric out up to {largest * 1000:F1}mm; {exposed} left (deepest {deepest * 1000:F1}mm)" +
-                                      (limbGroups > 0 ? $"; {limbCovered} skin points covered through {limbGroups} sleeve and leg points." : "."));
+                                      (limbGroups > 0 ? $"; {limbCovered} skin points covered through {limbGroups} sleeve and leg points." : ".") +
+                                      (undone > 0 ? $" Left as it was where lifting it left the skin deeper out of it ({undone} fabric points)." : ""));
             if (exposed > 0 && deepest > .003f)
-                report?.Warn("drape-limited", $"{label}: {exposed} skin vertices still show through the clothing, up to {deepest * 1000:F1}mm. " +
-                                              "Inspect the garment at individual and combined shape weights.");
+                report?.Limited("drape-limited", $"{label}: {exposed} skin vertices still show through the clothing, up to {deepest * 1000:F1}mm. " +
+                                                 "Inspect the garment at individual and combined shape weights.", deepest);
+        }
+
+        // Deeper than this at the end than at first, the lift did harm; within it, it changed nothing at the deepest point.
+        private const float SameDepth = .001f;
+
+        /// <summary>
+        /// Takes the lift back from the fabric it did not help: each stretch of lifted fabric (connected through the lifted
+        /// points) whose deepest skin showing through is deeper than before it, or as deep with as much skin showing. The lift
+        /// can turn the fabric it moves across the skin, or carry its neighbours into the body, and the passes then chase the
+        /// skin they uncovered: such a stretch ends worse than the fit it started from. Gives the number of fabric points put
+        /// back, with the skin still showing and the deepest of it as they are then.
+        /// </summary>
+        private int KeepWhatHelped(Vector3[] push, (int triangle, Vector3 bary, float missing, Vector3 direction)[] before,
+            (int triangle, Vector3 bary, float missing, Vector3 direction)[] after, ref int exposed, ref float deepest)
+        {
+            if (before == null || exposed == 0) return 0;
+            var stretch = Stretches(push, asset.groupAdjacency, out int count);
+            if (count == 0) return 0;
+            // The lifted stretch the fabric under this skin is part of; -1: none of it moved.
+            int StretchOf(in (int triangle, Vector3 bary, float missing, Vector3 direction) hit)
+            {
+                if (hit.triangle < 0) return -1;
+                for (int k = 0; k < 3; k++)
+                {
+                    int s = stretch[asset.groupOfVertex[asset.triangles[hit.triangle * 3 + k]]];
+                    if (s >= 0) return s;
+                }
+                return -1;
+            }
+            // Skin counts for the stretch that was under it and for the one under it now: fabric lifted off to the side leaves
+            // the skin over what lies deeper, which may not have moved itself.
+            var depth = new (float before, float after, int shown, int left)[count];
+            void Count(int s, int i)
+            {
+                if (s < 0) return;
+                if (before[i].triangle >= 0) { depth[s].before = Mathf.Max(depth[s].before, before[i].missing); depth[s].shown++; }
+                if (after[i].triangle >= 0) { depth[s].after = Mathf.Max(depth[s].after, after[i].missing); depth[s].left++; }
+            }
+            for (int i = 0; i < after.Length; i++)
+            {
+                int was = StretchOf(before[i]), now = StretchOf(after[i]);
+                Count(was, i);
+                if (now != was) Count(now, i);
+            }
+            var undo = new bool[count];
+            for (int s = 0; s < count; s++) undo[s] = depth[s].shown + depth[s].left > 0 && !Helped(depth[s].before, depth[s].after, depth[s].shown, depth[s].left);
+            int points = 0;
+            for (int g = 0; g < push.Length; g++)
+                if (stretch[g] >= 0 && undo[stretch[g]]) { push[g] = Vector3.zero; points++; }
+            if (points == 0) return 0;
+            exposed = 0; deepest = 0;
+            for (int i = 0; i < after.Length; i++)
+            {
+                int was = StretchOf(before[i]), now = StretchOf(after[i]);
+                var hit = was >= 0 && undo[was] || now >= 0 && undo[now] ? before[i] : after[i];
+                if (hit.triangle < 0) continue;
+                exposed++;
+                deepest = Mathf.Max(deepest, hit.missing - Clearance);
+            }
+            return points;
+        }
+
+        internal static bool Helped(float before, float after, int shown, int left) =>
+            after <= before + SameDepth && (after < before - SameDepth || left < shown);
+
+        // Each lifted point's stretch: the lifted points connected to it. -1 where nothing was lifted.
+        private static int[] Stretches(Vector3[] push, List<int>[] adjacency, out int count)
+        {
+            var stretch = new int[push.Length];
+            count = 0;
+            for (int g = 0; g < stretch.Length; g++) stretch[g] = -1;
+            var queue = new Queue<int>();
+            for (int start = 0; start < stretch.Length; start++)
+            {
+                if (stretch[start] >= 0 || push[start].sqrMagnitude < 1e-10f) continue;
+                stretch[start] = count; queue.Enqueue(start);
+                while (queue.Count > 0)
+                    foreach (int n in adjacency[queue.Dequeue()])
+                        if (stretch[n] < 0 && push[n].sqrMagnitude >= 1e-10f) { stretch[n] = count; queue.Enqueue(n); }
+                count++;
+            }
+            return stretch;
         }
 
         // Fabric crossing its own fabric where it did not as authored (a pleat where the fit follows a fold of the body, at

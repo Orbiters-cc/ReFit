@@ -423,13 +423,15 @@ namespace Orbiters.ReFit
                 confidence[i] = weights[weld[i]];
             }
 
+            var gapOf = new float[nodeCount];
+            Parallel.For(0, nodeCount, n =>
+            {
+                if (!visible[n]) return;
+                var hit = targetIndex.ClosestPoint(nodes[n] + move[n], .2f);
+                gapOf[n] = hit.Found ? hit.Distance : .2f;
+            });
             var gaps = new List<float>(nodeCount);
-            for (int n = 0; n < nodeCount; n++)
-                if (visible[n])
-                {
-                    var hit = targetIndex.ClosestPoint(nodes[n] + move[n], .2f);
-                    gaps.Add(hit.Found ? hit.Distance : .2f);
-                }
+            for (int n = 0; n < nodeCount; n++) if (visible[n]) gaps.Add(gapOf[n]);
             gaps.Sort();
             float median = gaps.Count > 0 ? gaps[gaps.Count / 2] : 0f;
             float p95 = gaps.Count > 0 ? gaps[Mathf.Min(gaps.Count - 1, (int)(gaps.Count * .95f))] : 0f;

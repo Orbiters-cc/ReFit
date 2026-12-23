@@ -133,7 +133,7 @@ namespace Orbiters.ReFit.Editor.Tests
                     int a = j * nu + i, b2 = j * nu + (i + 1) % nu, c = (j + 1) * nu + i, d = (j + 1) * nu + (i + 1) % nu;
                     triangles.AddRange(new[] { a, c, b2, b2, c, d });
                 }
-            var graph = ReFitBodyRegistration.Graph.Build(triangles.ToArray(), nodes.Length);
+            var graph = GroupGraph.OfTriangles(triangles.ToArray(), nodes.Length);
             var coarse = ReFitBodyRegistration.Coarse.Build(nodes, graph, ReFitBodyRegistration.CoarseCell);
             var viaManaged = new Vector3[nodes.Length];
             var viaBurst = new Vector3[nodes.Length];

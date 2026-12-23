@@ -354,7 +354,7 @@ namespace Orbiters.ReFit
             for (int n = 0; n < nodeCount; n++) nodes[n] = source.worldVertices[nodeVertex[n]];
             var triangles = new int[source.triangles.Length];
             for (int i = 0; i < triangles.Length; i++) triangles[i] = weld[source.triangles[i]];
-            var graph = Graph.Build(triangles, nodeCount);
+            var graph = GroupGraph.OfTriangles(triangles, nodeCount);
             var coarse = Coarse.Build(nodes, graph, CoarseCell);
 
             // A node's regions: every region of the triangles around it. Hidden skin (enclosed in another part) matches nothing.
@@ -441,38 +441,6 @@ namespace Orbiters.ReFit
             return result;
         }
 
-        /// <summary>The welded skin's edges as compressed rows: the neighbours of node i are next[start[i] .. start[i + 1]).</summary>
-        internal sealed class Graph
-        {
-            public int[] start, next;
-
-            public static Graph Build(int[] triangles, int count)
-            {
-                var sets = new HashSet<int>[count];
-                for (int n = 0; n < count; n++) sets[n] = new HashSet<int>();
-                for (int t = 0; t + 2 < triangles.Length; t += 3)
-                    for (int k = 0; k < 3; k++)
-                    {
-                        int a = triangles[t + k], b = triangles[t + (k + 1) % 3];
-                        if (a == b) continue;
-                        sets[a].Add(b);
-                        sets[b].Add(a);
-                    }
-                var graph = new Graph { start = new int[count + 1] };
-                for (int n = 0; n < count; n++) graph.start[n + 1] = graph.start[n] + sets[n].Count;
-                graph.next = new int[graph.start[count]];
-                // Sorted: the solver sums neighbours in this order, which must not be a hash set's.
-                for (int n = 0; n < count; n++)
-                {
-                    sets[n].CopyTo(graph.next, graph.start[n]);
-                    Array.Sort(graph.next, graph.start[n], sets[n].Count);
-                }
-                return graph;
-            }
-
-            public int Degree(int n) => start[n + 1] - start[n];
-        }
-
         // Nodes are worked in at most this many ranges, whatever the machine: the dot products are summed per range, then over
         // the ranges in order, so the same count on every machine gives the same bits (a count from the cores would not).
         private const int MaxRanges = 64;
@@ -490,7 +458,7 @@ namespace Orbiters.ReFit
         /// <see cref="CoarseCell"/> cubes, the same energy restricted to moves constant over each), which lowers the energy and
         /// never raises it, then iterates from there. Returns the iterations taken by the slowest axis.
         /// </summary>
-        internal static unsafe int Solve(Vector3[] move, float[] weights, Vector3[] targets, Graph graph, Coarse coarse, float stiffness, CancellationToken cancellation)
+        internal static unsafe int Solve(Vector3[] move, float[] weights, Vector3[] targets, GroupGraph graph, Coarse coarse, float stiffness, CancellationToken cancellation)
         {
             int n = move.Length;
             int ranges = Math.Max(1, Math.Min(n / 512 + 1, MaxRanges));
@@ -634,7 +602,7 @@ namespace Orbiters.ReFit
             private double[] cut;       // per cube, its edges to other cubes
             private double[] size;      // per cube, its nodes
 
-            public static Coarse Build(Vector3[] nodes, Graph graph, float cell)
+            public static Coarse Build(Vector3[] nodes, GroupGraph graph, float cell)
             {
                 int n = nodes.Length;
                 var coarse = new Coarse { of = new int[n] };

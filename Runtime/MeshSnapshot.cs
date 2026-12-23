@@ -461,18 +461,10 @@ namespace Orbiters.ReFit
             if (worldVertices != null && worldVertices.Length == vertexCount)
             {
                 // The vertices on open edges (an edge of one triangle), once vertices at the same mesh position are one.
-                var edgeUse = new Dictionary<(int, int), int>(triangles.Length);
-                for (int t = 0; t + 2 < triangles.Length; t += 3)
-                    for (int k = 0; k < 3; k++)
-                    {
-                        int a = Find(triangles[t + k]), b = Find(triangles[t + (k + 1) % 3]);
-                        if (a == b) continue;
-                        var key = a < b ? (a, b) : (b, a);
-                        edgeUse[key] = edgeUse.TryGetValue(key, out int used) ? used + 1 : 1;
-                    }
+                var welded = new int[triangles.Length];
+                for (int i = 0; i < welded.Length; i++) welded[i] = Find(triangles[i]);
                 var onOpenEdge = new bool[vertexCount];
-                foreach (var edge in edgeUse)
-                    if (edge.Value == 1) { onOpenEdge[edge.Key.Item1] = true; onOpenEdge[edge.Key.Item2] = true; }
+                GroupGraph.OfTriangles(welded, vertexCount, onOpenEdge);
                 for (int i = 0; i < vertexCount; i++) onOpenEdge[i] = onOpenEdge[Find(i)];
 
                 var cells = new Dictionary<Vector3Int, List<int>>();
@@ -514,24 +506,12 @@ namespace Orbiters.ReFit
             groupRep = reps.ToArray();
             groupMembers = members.ToArray();
 
-            var adjacency = new HashSet<int>[reps.Count];
-            for (int g = 0; g < adjacency.Length; g++) adjacency[g] = new HashSet<int>();
-            for (int t = 0; t < triangles.Length; t += 3)
-            {
-                int ga = groupOfVertex[triangles[t]];
-                int gb = groupOfVertex[triangles[t + 1]];
-                int gc = groupOfVertex[triangles[t + 2]];
-                if (ga != gb) { adjacency[ga].Add(gb); adjacency[gb].Add(ga); }
-                if (gb != gc) { adjacency[gb].Add(gc); adjacency[gc].Add(gb); }
-                if (ga != gc) { adjacency[ga].Add(gc); adjacency[gc].Add(ga); }
-            }
-            groupAdjacency = new List<int>[adjacency.Length];
-            // Sorted: every smoothing pass sums neighbours in this order, which must not be a hash set's.
-            for (int g = 0; g < adjacency.Length; g++)
-            {
-                groupAdjacency[g] = new List<int>(adjacency[g]);
-                groupAdjacency[g].Sort();
-            }
+            var groupTriangles = new int[triangles.Length];
+            for (int i = 0; i < groupTriangles.Length; i++) groupTriangles[i] = groupOfVertex[triangles[i]];
+            var graph = GroupGraph.OfTriangles(groupTriangles, reps.Count);
+            groupAdjacency = new List<int>[reps.Count];
+            for (int g = 0; g < groupAdjacency.Length; g++)
+                groupAdjacency[g] = new List<int>(new System.ArraySegment<int>(graph.next, graph.start[g], graph.Degree(g)));
         }
 
         // ------------------------------------------------------------------

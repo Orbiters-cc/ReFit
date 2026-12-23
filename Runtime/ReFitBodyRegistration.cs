@@ -696,7 +696,7 @@ namespace Orbiters.ReFit
             }
 
             /// <summary>x += P e, e the coarse solve of P^T (b - Ax) (three interleaved axes; <paramref name="ax"/> holds A x).</summary>
-            public void Correct(double[] x, double[] b, double[] ax, float[] weights, float stiffness)
+            public unsafe void Correct(double[] x, double[] b, double[] ax, float[] weights, float stiffness)
             {
                 int n = of.Length;
                 var diagonal = new double[count];
@@ -709,75 +709,16 @@ namespace Orbiters.ReFit
                 }
                 for (int c = 0; c < count; c++) diagonal[c] += Anchor * size[c] + stiffness * cut[c];
 
-                void Multiply(double[] input, double[] output)
-                {
-                    for (int c = 0; c < count; c++)
-                    {
-                        double s0 = 0, s1 = 0, s2 = 0;
-                        for (int e = start[c]; e < start[c + 1]; e++)
-                        {
-                            int j = 3 * next[e];
-                            double weight = edges[e];
-                            s0 += weight * input[j]; s1 += weight * input[j + 1]; s2 += weight * input[j + 2];
-                        }
-                        int k = 3 * c;
-                        output[k] = diagonal[c] * input[k] - stiffness * s0;
-                        output[k + 1] = diagonal[c] * input[k + 1] - stiffness * s1;
-                        output[k + 2] = diagonal[c] * input[k + 2] - stiffness * s2;
-                    }
-                }
-
-                // Jacobi-preconditioned conjugate gradients per axis, from zero.
-                var e3 = new double[3 * count];
-                var r = rc;
-                var z = new double[3 * count];
-                var p = new double[3 * count];
-                var q = new double[3 * count];
-                var rz = new double[3];
-                for (int c = 0; c < count; c++)
-                    for (int axis = 0; axis < 3; axis++)
-                    {
-                        int k = 3 * c + axis;
-                        z[k] = r[k] / diagonal[c];
-                        p[k] = z[k];
-                        rz[axis] += r[k] * z[k];
-                    }
-                var active = new bool[3];
-                for (int axis = 0; axis < 3; axis++) active[axis] = rz[axis] > 1e-30;
-                for (int iteration = 0; iteration < CoarseIterations && (active[0] || active[1] || active[2]); iteration++)
-                {
-                    Multiply(p, q);
-                    var pq = new double[3];
-                    for (int k = 0; k < 3 * count; k++) pq[k % 3] += p[k] * q[k];
-                    var alpha = new double[3];
-                    for (int axis = 0; axis < 3; axis++)
-                    {
-                        if (active[axis] && pq[axis] <= 0) active[axis] = false;
-                        alpha[axis] = active[axis] ? rz[axis] / pq[axis] : 0;
-                    }
-                    var next3 = new double[3];
-                    for (int c = 0; c < count; c++)
-                        for (int axis = 0; axis < 3; axis++)
-                        {
-                            int k = 3 * c + axis;
-                            e3[k] += alpha[axis] * p[k];
-                            r[k] -= alpha[axis] * q[k];
-                            z[k] = r[k] / diagonal[c];
-                            next3[axis] += r[k] * z[k];
-                        }
-                    for (int axis = 0; axis < 3; axis++)
-                    {
-                        if (!active[axis]) continue;
-                        double beta = next3[axis] / rz[axis];
-                        rz[axis] = next3[axis];
-                        if (rz[axis] <= 1e-30) { active[axis] = false; continue; }
-                        for (int c = 0; c < count; c++) p[3 * c + axis] = z[3 * c + axis] + beta * p[3 * c + axis];
-                    }
-                }
+                var e = new double[3 * count];
+                var scratch = new double[9 * count];
+                fixed (double* pe = e, pr = rc, pscratch = scratch, pdiagonal = diagonal, pedges = edges)
+                fixed (int* pstart = start, pnext = next)
+                    ReFitRegistrationLoops.SolveCoarse(count, pstart, pnext, pedges, pdiagonal, stiffness, CoarseIterations,
+                        pe, pr, pscratch, pscratch + 3 * count, pscratch + 6 * count);
                 for (int i = 0; i < n; i++)
                 {
                     int k = 3 * of[i];
-                    x[3 * i] += e3[k]; x[3 * i + 1] += e3[k + 1]; x[3 * i + 2] += e3[k + 2];
+                    x[3 * i] += e[k]; x[3 * i + 1] += e[k + 1]; x[3 * i + 2] += e[k + 2];
                 }
             }
         }

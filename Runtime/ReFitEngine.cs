@@ -436,6 +436,8 @@ namespace Orbiters.ReFit
             // on makes. Registrations computed so are cached under a key of their own (ReFitBodyRegistration.Build).
             // Compiles every hierarchy query before the first parallel pass (a one-time stall per editor session the first time
             // Burst meets them, under the progress bar; MeshBvh.WarmUp): no result of the run mixes managed and Burst code.
+            ReFitRegistrationLoops.WarmUp();
+            ReFitFieldLoops.WarmUp();
             if (!MeshBvh.WarmUp())
                 report.Warn("burst-off", "Burst compilation is off (Jobs > Burst) or failed: ReFit runs slower, and its surface queries may round differently, so results can differ slightly from a machine with Burst on.");
 

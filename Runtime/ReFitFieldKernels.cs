@@ -92,6 +92,9 @@ namespace Orbiters.ReFit
     {
         internal static bool managed;
 
+        /// <summary>The entry once, over no group, on this thread (see <see cref="ReFitRegistrationLoops.WarmUp"/>).</summary>
+        public static void WarmUp() => ReFitFieldKernels.Smooth(null, null, null, null, 0, 0, 0);
+
         // Groups per Burst call: a fixed split (any split gives the same bits, see ReFitFieldKernels).
         internal const int Range = 1024;
 

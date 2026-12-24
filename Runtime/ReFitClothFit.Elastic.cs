@@ -69,7 +69,7 @@ namespace Orbiters.ReFit
         // A part of the body is new where the source has less than this share of it; a thin new one standing out of the fabric less
         // than LowPart is covered. How far off its side of a part lying over it the fabric is looked for.
         // One the skin of the source's own trunk lies on over more than PlateArea (a chest plate with feathers at its rim) is body.
-        private const float KnownShare = .5f, LowPart = .015f, LowIsland = .03f, LowWide = .005f, TipArea = 2e-4f, PlateArea = .01f, OverReach = .05f;
+        private const float KnownShare = .5f, LowPart = .015f, LowIsland = .03f, LowCovered = .016f, LowWide = .005f, TipArea = 2e-4f, PlateArea = .01f, OverReach = .05f;
         // Fabric lying on other fabric of the clothing within this moves with it.
         private const float TieReach = .012f;
         // Resized clothing covers the skin that came through it farther than this along the fabric from its hems.
@@ -988,8 +988,8 @@ namespace Orbiters.ReFit
         }
 
         // Skin of the body itself (no part of its own) sticking out of the fitted fabric in small islands, all of each no higher than
-        // LowIsland and the fabric closed around it. Higher ones (a tuft of a mane) come through whole. Their normals become the
-        // fabric's: it goes over the sides of a tip, not off them.
+        // LowIsland and the fabric closed around it. Higher ones (a tuft of a mane) come through whole, and covered skin farther out
+        // than LowCovered lies in a fold. Their normals become the fabric's: it goes over the sides of a tip, not off them.
         private HashSet<int> LowIslands(MeshSnapshot body, Vector3[] basis, Vector3[] move, bool[] covered, bool[] main, bool[] head, bool[] hidden, bool[] enclosed, float[] hem, Vector3[] normals)
         {
             var surface = MeshSnapshot.FromWorld(basis.Select((p, g) => p + move[g]).ToArray(), groupTriangles, true);
@@ -1021,7 +1021,7 @@ namespace Orbiters.ReFit
             }
             float[] most = new float[height.Length], wide = new float[height.Length];
             for (int v = 0; v < height.Length; v++)
-                if (height[v] > 0f) { int r = Find(v); most[r] = Mathf.Max(most[r], height[v]); wide[r] += skinArea[v]; }
+                if (height[v] > 0f) { int r = Find(v); most[r] = covered[v] && height[v] > LowCovered ? float.PositiveInfinity : Mathf.Max(most[r], height[v]); wide[r] += skinArea[v]; }
             var low = new HashSet<int>();
             for (int v = 0; v < height.Length; v++)
                 if (height[v] > 0f && most[Find(v)] <= LowIsland && most[Find(v)] > MinClearance && wide[Find(v)] <= LowWide) { low.Add(v); normals[v] = up[v]; }

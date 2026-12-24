@@ -41,9 +41,6 @@ namespace Orbiters.ReFit
             band = BandCells * cell;
         }
 
-        /// <summary>Cells of the grid (diagnostics).</summary>
-        public int Cells => values.Length;
-
         /// <summary>Where the build's time went (diagnostics).</summary>
         public string Timing { get; private set; }
 

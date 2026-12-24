@@ -22,9 +22,11 @@ namespace Orbiters.ReFit
         /// clothing leaves it as fitted; the registration's solves opened by a coarse correction; 18: the target's face normals in
         /// the registration's key, frames reaching the clothing by their moved triangles, coarse nodes split by connectivity;
         /// 19: every hierarchy query is the Toolkit's (one triangle routine, filters run by Burst); 20: the cloth fit solved as one
-        /// elastic surface with contacts, resized clothing around its own body first, clothing covering its own body fitted the same way).
+        /// elastic surface with contacts, resized clothing around its own body first, clothing covering its own body fitted the same way;
+        /// 21: that fit from coarse to fine, parts of the body wholly over or under the fabric, shapes draped by it always, the earlier
+        /// passes and their settings gone).
         /// </summary>
-        public const int Revision = 20;
+        public const int Revision = 21;
 
         public static string Renderer(SkinnedMeshRenderer renderer, bool includeShapes)
         {

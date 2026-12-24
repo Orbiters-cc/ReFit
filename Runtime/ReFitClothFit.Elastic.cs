@@ -80,6 +80,8 @@ namespace Orbiters.ReFit
         private float[] roomOver;
         // While the clothing goes around the body it was resized onto; the region masks of the body it goes onto.
         private bool wrapping;
+        // The clothing stays as it lies on the target: only its shapes are draped.
+        private bool resting;
         private int[] bodyMasks;
 
         // A point of the fabric kept out of the skin: a group, or the middle of a triangle.

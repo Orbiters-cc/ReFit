@@ -105,8 +105,7 @@ namespace Orbiters.ReFit
         public Vector3[] Fit(MeshSnapshot source, int[] sourceTriangleMasks, ReFitBodyRegistration registration, MeshSnapshot target,
             MeshBvh targetIndex, BodyRegion[] targetRegions, float[] falloff, ReFitReport report, Action<float> progress)
         {
-            var authored = new Vector3[groupCount];
-            for (int g = 0; g < groupCount; g++) authored[g] = asset.worldVertices[asset.groupRep[g]];
+            var authored = Worn(null);
             bodyMasks = targetMasks;
             if (!resized)
                 return Fit(authored, source, sourceTriangleMasks, registration, target, targetIndex, HeadVertices(target, targetRegions), falloff, report, progress);
@@ -122,6 +121,25 @@ namespace Orbiters.ReFit
                 p => progress?.Invoke(.4f + p * .6f));
             for (int g = 0; g < groupCount; g++) fit[g] += wrap[g];
             return fit;
+        }
+
+        /// <summary>
+        /// Takes the clothing as it lies on the target (authored plus <paramref name="fit"/>, or as authored): what it covers there
+        /// and the room it keeps, for shapes added to it (<see cref="PrepareShapes"/>).
+        /// </summary>
+        public void Rest(Vector3[] fit, MeshSnapshot target, int[] targetTriangleMasks, MeshBvh targetIndex, BodyRegion[] targetRegions, ReFitReport report)
+        {
+            resting = true;
+            bodyMasks = targetMasks;
+            Fit(Worn(fit), target, targetTriangleMasks, ReFitBodyRegistration.OntoItself(target), target, targetIndex, HeadVertices(target, targetRegions), null, report, null);
+        }
+
+        // The clothing as authored, moved by a fit (or not).
+        private Vector3[] Worn(Vector3[] fit)
+        {
+            var worn = new Vector3[groupCount];
+            for (int g = 0; g < groupCount; g++) worn[g] = asset.worldVertices[asset.groupRep[g]] + (fit != null ? fit[g] : Vector3.zero);
+            return worn;
         }
 
         private static bool[] HeadVertices(MeshSnapshot body, BodyRegion[] regions)
@@ -204,7 +222,7 @@ namespace Orbiters.ReFit
                 if (!counterpart.Found && main[t] && !head[t])
                 {
                     // Grown skin: the skin beneath it on the laid source, or above it where the target is smaller, whichever is
-                    // nearer (as ReFitDrape.CounterpartCovered): a ray in through a thigh smaller than the source's goes on to the
+                    // nearer: a ray in through a thigh smaller than the source's goes on to the
                     // other thigh.
                     var inward = registeredIndex.Ray(p, -n, GrownReach, true, facing);
                     var outward = registeredIndex.Ray(p, n, ShrunkReach, true, facing);
@@ -281,6 +299,7 @@ namespace Orbiters.ReFit
                 if (grown != null && grown[candidates[c]]) counterpartPoint[candidates[c]] = target.worldVertices[candidates[c]] - At(motions, skinCover[c]);
             steps.Lap("elastic system");
             report?.Info("cloth-fit-timing", "Setting up the drape: " + steps);
+            if (resting) return null;
             return Drape(authored, motions, target, solidIndex, candidates, Array.ConvertAll(points, p => p.gap), skinGap,
                 Array.ConvertAll(points, p => p.lack + p.apart), skinLack, Array.ConvertAll(points, p => p.motion),
                 Array.ConvertAll(candidates, t => target.worldVertices[t] - counterpartPoint[t]), Array.ConvertAll(points, p => p.at), report, "the fit", p => progress?.Invoke(.4f + .6f * p));
@@ -293,8 +312,7 @@ namespace Orbiters.ReFit
         /// <summary>The fitted clothing (authored plus <paramref name="fit"/>) on the target, for <see cref="Shape"/>.</summary>
         public void PrepareShapes(Vector3[] fit, MeshSnapshot target, int[] targetTriangleMasks)
         {
-            fitted = new Vector3[groupCount];
-            for (int g = 0; g < groupCount; g++) fitted[g] = asset.worldVertices[asset.groupRep[g]] + (fit != null ? fit[g] : Vector3.zero);
+            fitted = Worn(fit);
             // The target skin the fitted fabric covers keeps it covered while the shape moves it.
             var surface = MeshSnapshot.FromWorld(fitted, groupTriangles, false);
             var index = MeshSnapshot.BuildIndex(surface);

@@ -207,7 +207,6 @@
 .refit-section-block > .refit-section { margin-bottom: 8px; }
 .refit-settings-card { padding: 14px 16px 12px 16px; }
 .refit-settings-card__title { margin: 0 0 8px 0; }
-.refit-subsection { margin: 14px 0 4px 0; padding: 0; color: #d0d0d0; font-size: 12px; -unity-font-style: bold; }
 .refit-settings-card .unity-base-field { margin: 3px 0; min-height: 22px; }
 .refit-settings-card .unity-base-field__label { color: #b4b4b4; min-width: 0; width: 58%; flex-shrink: 1; white-space: normal; }
 .refit-settings-card .unity-base-field__input { flex-grow: 1; min-width: 44px; }

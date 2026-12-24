@@ -18,7 +18,6 @@ namespace Orbiters.ReFit.Editor
         private static readonly string[] StageViewNames = { "Front", "¾", "Side", "Back" };
         // Avatars shown as chips beside the clothing; the others are one click away in a menu.
         private const int AvatarChips = 3;
-        private const float BalancedTightness = 0.5f;
 
         private ReFitStageView stage;
         private SegmentedControl stageViews;
@@ -162,7 +161,7 @@ namespace Orbiters.ReFit.Editor
             else if (originalBase != null && !HasCustomShapes(renderer)) madeFor = MadeFor.OriginalBase;
             else madeFor = MadeFor.Target;
 
-            // Shapes the avatar keeps on under it, and how snug it fits.
+            // Shapes the avatar keeps on under it.
             blendshapes.Clear(); activeShapes.Clear();
             if (targetAvatar != null)
             {
@@ -170,9 +169,6 @@ namespace Orbiters.ReFit.Editor
                 catch (Exception ex) { Debug.LogWarning("[ReFit] Could not read the avatar's active shapes: " + ex.Message); }
                 blendshapes.AddRange(activeShapes);
             }
-            assetIsClothing = ReFitClothingDetection.IsClothing(renderer, targetAvatar);
-            if (!clearanceTightnessUserChosen)
-                ApplyClearanceTightnessPreset(assetIsClothing ? ReFitAutoSetup.ClothingTightness : ReFitAutoSetup.AccessoryTightness, false);
             madeForAvatar = true;
             shapesOpen = false;
             UpdateMode();
@@ -469,27 +465,6 @@ namespace Orbiters.ReFit.Editor
             // Body shapes
             BuildShapes(card);
 
-            // Fit
-            var fitRow = SetupRow(card, "Fit");
-            var presets = new[] { ReFitAutoSetup.AccessoryTightness, BalancedTightness, ReFitAutoSetup.ClothingTightness };
-            var fit = new SegmentedControl(new[]
-            {
-                new SegmentedControl.Option("Loose", null, "Accessories: keeps its own shape and room around the body"),
-                new SegmentedControl.Option("Balanced"),
-                new SegmentedControl.Option("Snug", null, "Clothing: follows the body closely where it grows")
-            }, index =>
-            {
-                if (isExecuting) return;
-                ApplyClearanceTightnessPreset(presets[index]);
-                InvalidateChecks();
-                fitCaption.text = FitCaption();
-            });
-            fit.AddToClassList("refit-setup__control");
-            int fitIndex = !clearanceTightnessKnown ? -1 : Array.FindIndex(presets, p => Mathf.Abs(p - clearanceTightnessPreset) < 0.02f);
-            fit.SetIndex(fitIndex);
-            fitRow.Add(fit);
-            fitCaption = Text(card, FitCaption(), "refit-setup__caption");
-
             // Placed by hand: only where ReFit has a body to fit it from (another one, or the avatar it is placed on). Not
             // knowing what it was made for already fits it out of the body.
             var inputs = Current();
@@ -545,7 +520,6 @@ namespace Orbiters.ReFit.Editor
             links.Add(FlatButton("Advanced options", () => Go(Page.Settings), "refit-link"));
         }
 
-        private Label fitCaption;
         private VisualElement checksBox;
 
         private static VisualElement SetupRow(VisualElement card, string title)
@@ -582,13 +556,6 @@ namespace Orbiters.ReFit.Editor
                 default:
                     return "It already fits " + target + ": ReFit makes it follow the body shapes below.";
             }
-        }
-
-        private string FitCaption()
-        {
-            if (!clearanceTightnessKnown) return "Custom tightness (Advanced options).";
-            string kind = assetIsClothing ? "Clothing fits snug by default." : "Accessories fit loose by default.";
-            return kind + "  " + Mathf.RoundToInt(clearanceTightnessPreset * 100f) + "%";
         }
 
         private void BuildShapes(VisualElement card)

@@ -38,6 +38,9 @@ namespace Orbiters.ReFit.Editor
         private const float StepShare = .5f;
         private const double StepInterval = .03;
         private const int MaxDots = 3000;
+        // The body's field: cells of this size (grown to stay under so many) over the piece and this margin.
+        private const float FieldCell = .0025f, FieldMargin = .04f;
+        private const int FieldCells = 4000000;
         // The control's hint, and the label marking a mesh the brush copied for one piece (pushed in place from then on).
         private static readonly int ControlHint = "ReFitPushOut".GetHashCode();
         private const string OwnLabel = "ReFitPushOut";
@@ -142,6 +145,7 @@ namespace Orbiters.ReFit.Editor
                 Weld(s, world, triangles);
                 var bounds = new Bounds(s.position[0], Vector3.zero);
                 foreach (var p in s.position) bounds.Encapsulate(p);
+                bounds.Expand(2f * FieldMargin);
                 s.toMesh = InverseSkinning(s.clothing, s.mesh);
                 s.meshVertices = s.mesh.vertices;
                 // The body's field takes seconds: the brush shows at once and pushes once the field is there.
@@ -150,7 +154,8 @@ namespace Orbiters.ReFit.Editor
                 s.building = Task.Run(() =>
                 {
                     var body = MeshSnapshot.FromWorld(bodyWorld, bodyTriangles, false);
-                    return ReFitDeclip.Field(body, MeshSnapshot.BuildIndex(body), bounds, token);
+                    // Unsealed: tight trousers wrap each thigh, and a sealed gap between them would push the inner-leg fabric out of it.
+                    return ReFitBodyField.Build(body, MeshSnapshot.BuildIndex(body), bounds, FieldCell, FieldCells, token, 0);
                 }, token);
                 EditorApplication.update += WaitForField;
             }
@@ -472,8 +477,8 @@ namespace Orbiters.ReFit.Editor
             return points;
         }
 
-        // One step of a stroke: the fabric under the brush moves out of the body (or to the room), shared with its neighbours,
-        // by the push of the fit's "Fix clipping" (ReFitDeclip), scaled by the brush's falloff.
+        // One step of a stroke: the fabric under the brush moves out of the body (or to the room), along the
+        // field's gradient, scaled by the brush's falloff and shared with its neighbours.
         private static void Step(Session s)
         {
             if (s.field == null) return;
@@ -486,11 +491,12 @@ namespace Orbiters.ReFit.Editor
             var move = new Dictionary<int, Vector3>(touched.Count * 2);
             foreach (int g in touched)
             {
-                var outward = ReFitDeclip.Need(s.field, s.position[g], room, out float need);
-                if (need <= 0f || outward == Vector3.zero) continue;
+                float need = room - s.field.Sample(s.position[g], out var outward);
+                // Deeper than the field's band it has no gradient.
+                if (need <= 0f || outward.sqrMagnitude < 1e-8f) continue;
                 float t = (s.position[g] - s.hitPoint).magnitude / radius;
                 float falloff = (1f - t * t) * (1f - t * t);
-                move[g] = outward * (need * falloff * StepShare);
+                move[g] = outward.normalized * (need * falloff * StepShare);
             }
             if (move.Count == 0) return;
             // Shared with the neighbours: each moved group and the ring around it take the mean of their own and their
@@ -509,7 +515,9 @@ namespace Orbiters.ReFit.Editor
                 foreach (int n in s.neighbours[g]) mean += move.TryGetValue(n, out var o) ? o : Vector3.zero;
                 if (s.neighbours[g].Count > 0) mean /= s.neighbours[g].Count;
                 // Never less than its own move outwards: a point in the body still leaves it.
-                shared[g] = ReFitDeclip.Share(own, mean, .5f, own.normalized, own.magnitude);
+                var blended = Vector3.Lerp(own, mean, .5f);
+                float along = Vector3.Dot(blended, own.normalized);
+                shared[g] = along < own.magnitude ? blended + own.normalized * (own.magnitude - along) : blended;
             }
             foreach (var pair in shared)
             {

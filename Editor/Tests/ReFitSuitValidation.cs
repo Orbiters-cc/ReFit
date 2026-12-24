@@ -20,12 +20,12 @@ namespace Orbiters.ReFit.Editor.Tests
         public const string Output = "Temp/ReFitTests/suit";
         private const string AvatarName = "Druffle (Complete Setup)(PC) (TailLong)", SuitName = "[P.0.E] - FashionSuit - Vulper";
 
-        public static string Run(string label, bool notMadeForAvatar, string shape = "MarvEdit", float tightness = .93f,
+        public static string Run(string label, bool notMadeForAvatar, string shape = "MarvEdit",
             bool layers = true, bool render = true, string only = null, bool keepLayerOrder = true, string focusPoints = null)
         {
             var avatar = Resources.FindObjectsOfTypeAll<Transform>().First(t => t.parent == null && t.name == AvatarName && t.gameObject.scene.IsValid());
             var suit = avatar.GetComponentsInChildren<Transform>(true).First(t => t.name == SuitName);
-            return Run(label, avatar, suit, notMadeForAvatar, shape, tightness, layers, render, only, keepLayerOrder, focusPoints);
+            return Run(label, avatar, suit, notMadeForAvatar, shape, layers, render, only, keepLayerOrder, focusPoints);
         }
 
         /// <summary>
@@ -44,18 +44,18 @@ namespace Orbiters.ReFit.Editor.Tests
                 foreach (var gizmo in avatar.GetComponentsInChildren<Transform>(true).Where(t => t.name.StartsWith("__XRayGizmos_")).ToArray()) Object.DestroyImmediate(gizmo.gameObject);
                 var outfit = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath), avatar).transform;
                 outfit.localPosition = Vector3.zero; outfit.localRotation = Quaternion.identity; outfit.localScale = Vector3.one;
-                return Run(label, avatar, outfit, notMadeForAvatar, shape, .93f, true, true, null, keepLayerOrder, focusPoints);
+                return Run(label, avatar, outfit, notMadeForAvatar, shape, true, true, null, keepLayerOrder, focusPoints);
             }
             finally { UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(scene); }
         }
 
-        private static string Run(string label, Transform avatar, Transform suit, bool notMadeForAvatar, string shape, float tightness,
+        private static string Run(string label, Transform avatar, Transform suit, bool notMadeForAvatar, string shape,
             bool layers, bool render, string only, bool keepLayerOrder, string focusPoints)
         {
             var body = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => r.name == "Body" && !r.transform.IsChildOf(suit));
             if (body.sharedMesh.GetBlendShapeIndex(shape) < 0) throw new InvalidOperationException("No body blendshape " + shape);
             Directory.CreateDirectory(Output);
-            var lines = new List<string> { $"{label}: notMadeForAvatar={notMadeForAvatar} shape={shape} tightness={tightness} layers={layers}" };
+            var lines = new List<string> { $"{label}: notMadeForAvatar={notMadeForAvatar} shape={shape} layers={layers}" };
             var owned = new List<Object>();
             var weights = new[] { 0f, 100f };
             var states = new[] { "input", "current", "new" };
@@ -76,7 +76,6 @@ namespace Orbiters.ReFit.Editor.Tests
                         assetRenderer = live, targetAvatar = avatar.gameObject, targetBodyRenderer = body,
                         targetBlendshapes = new List<string> { shape }, settings = new ReFitSettings(),
                     };
-                    ReFitSettingsPresets.ApplyTightness(request.settings, tightness);
                     request.settings.coverDifferentBaseBody = notMadeForAvatar;
                     request.settings.coverageKeepsLayerOrder = notMadeForAvatar && keepLayerOrder;
                     var root = ReFitAccessoryValidation.OriginalInput(live, request, out var input);
@@ -153,85 +152,6 @@ namespace Orbiters.ReFit.Editor.Tests
                 return string.Join("\n", lines);
             }
             finally { foreach (var value in owned) if (value != null) Object.DestroyImmediate(value); }
-        }
-
-        /// <summary>Why the clipped groups of a part count as hidden (its own fabric or a garment worn over it).</summary>
-        public static string DebugHidden(string part, string shape = "MarvEdit", bool all = false)
-        {
-            var avatar = Resources.FindObjectsOfTypeAll<Transform>().First(t => t.parent == null && t.name == AvatarName && t.gameObject.scene.IsValid());
-            var suit = avatar.GetComponentsInChildren<Transform>(true).First(t => t.name == SuitName);
-            var body = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => r.name == "Body" && !r.transform.IsChildOf(suit));
-            var owned = new List<Object>();
-            try
-            {
-                var order = ReFitOutfit.InnerFirst(body, suit.GetComponentsInChildren<SkinnedMeshRenderer>(true));
-                var live = order.First(r => r.name == part);
-                var bodyAt = BodyAt(body, shape, 0, owned);
-                var request = new ReFitRequest { targetAvatar = avatar.gameObject, targetBodyRenderer = body, assetRenderer = live };
-                var root = ReFitAccessoryValidation.OriginalInput(live, request, out var input);
-                owned.Add(root);
-                var asset = MeshSnapshot.Capture(input, true, null, null);
-                var outer = order.Where(o => o != live).ToList();
-                var occluders = outer.Select(o => (MeshSnapshot.Capture(o, false, null, null), o.GetComponent<Orbiters.Toolkit.VRChat.OrbitersRefit>() != null)).ToList();
-                var by = new int[asset.GroupCount];
-                var hidden = ReFitSurfaceCoverage.HiddenGroups(asset, bodyAt.snapshot, bodyAt.bvh, occluders, by, null);
-                var lines = new List<string> { part + " occluders: " + string.Join(", ", outer.Select(o => o.name)) };
-                var groups = new Dictionary<int, List<Vector3>>();
-                for (int g = 0; g < hidden.Length; g++)
-                {
-                    var p = asset.worldVertices[asset.groupRep[g]];
-                    var hit = bodyAt.bvh.ClosestPoint(p, .08f);
-                    bool inside = hit.Found && Vector3.Dot(p - hit.Position, bodyAt.snapshot.BaryNormal(hit.TriangleOrNone, hit.Bary)) < -.001f;
-                    if (!inside && !all) continue;
-                    int key = hidden[g] ? by[g] : -2;
-                    if (!groups.TryGetValue(key, out var list)) groups[key] = list = new List<Vector3>();
-                    list.Add(p);
-                }
-                foreach (var pair in groups.OrderBy(p => p.Key))
-                {
-                    var b = new Bounds(pair.Value[0], Vector3.zero); foreach (var v in pair.Value) b.Encapsulate(v);
-                    string name = pair.Key == -2 ? "not hidden" : pair.Key == -1 ? "own fabric" : outer[pair.Key].name;
-                    lines.Add($"  {(all ? "all" : "clipped")} {name}: {pair.Value.Count} groups, bounds min {b.min:F3} max {b.max:F3}");
-                }
-                return string.Join(System.Environment.NewLine, lines);
-            }
-            finally { foreach (var value in owned) if (value != null) Object.DestroyImmediate(value); }
-        }
-
-        /// <summary>Why clipped groups of a placed garment inside a box do not move: hidden, closed detail or closed tube.</summary>
-        public static string DebugPlaced(string avatarName, string prefabPath, Vector3 min, Vector3 max)
-        {
-            var source = Resources.FindObjectsOfTypeAll<Transform>().First(t => t.parent == null && t.name == avatarName && t.gameObject.scene.IsValid());
-            var scene = UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
-            try
-            {
-                var avatar = Object.Instantiate(source.gameObject).transform;
-                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(avatar.gameObject, scene);
-                var outfit = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath), avatar).transform;
-                outfit.localPosition = Vector3.zero; outfit.localRotation = Quaternion.identity; outfit.localScale = Vector3.one;
-                var body = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => r.name == "Body" && !r.transform.IsChildOf(outfit));
-                var garment = outfit.GetComponentsInChildren<SkinnedMeshRenderer>(true).First();
-                var surface = MeshSnapshot.Capture(body, false, null, null);
-                var index = MeshSnapshot.BuildIndex(surface);
-                var asset = MeshSnapshot.Capture(garment, true, null, null);
-                var by = new int[asset.GroupCount];
-                var hidden = ReFitSurfaceCoverage.HiddenGroups(asset, surface, index, new List<(MeshSnapshot, bool)>(), by, null);
-                var tubes = ReFitTubeField.Build(asset, new ReFitSettings().preserveClosedTubes).groups;
-                var details = ReFitSurfaceCoverage.DetailGroups(asset, tubes);
-                var box = new Bounds(); box.SetMinMax(min, max);
-                int clipped = 0, hid = 0, tube = 0, detail = 0, free = 0;
-                for (int g = 0; g < asset.GroupCount; g++)
-                {
-                    var p = asset.worldVertices[asset.groupRep[g]];
-                    if (!box.Contains(p)) continue;
-                    var hit = index.ClosestPoint(p, .1f);
-                    if (!hit.Found || Vector3.Dot(p - hit.Position, surface.BaryNormal(hit.TriangleOrNone, hit.Bary)) >= -.001f) continue;
-                    clipped++;
-                    if (hidden[g]) hid++; else if (tubes[g]) tube++; else if (details[g]) detail++; else free++;
-                }
-                return $"clipped {clipped}: hidden {hid}, tube {tube}, detail {detail}, free {free} (asset groups {asset.GroupCount}, tubes {tubes.Count(t => t)}, details {details.Count(d => d)})";
-            }
-            finally { UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(scene); }
         }
 
         /// <summary>The scene's outfit as it is now (e.g. after the wizard), at 0 and 100 of the shape: clipping and renders.</summary>

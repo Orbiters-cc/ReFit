@@ -79,7 +79,7 @@ namespace Orbiters.ReFit.Editor.Tests
                     computation.mesh = converted;
                     foreach (var pair in rotations) pair.Key.localRotation = pair.Value;
                 }
-                var lines = new List<string> { "garment=" + garment + ", engineMs=" + watch.ElapsedMilliseconds + ", legSpread=" + legSpread + ", posedBones=" + rotations.Count, string.Join("\n", computation.report.messages), computation.clearanceCorrectionStats?.Summary(label) };
+                var lines = new List<string> { "garment=" + garment + ", engineMs=" + watch.ElapsedMilliseconds + ", legSpread=" + legSpread + ", posedBones=" + rotations.Count, string.Join("\n", computation.report.messages) };
                 File.WriteAllText(Output + label + "-" + garment + "-projection.json", JsonUtility.ToJson(computation.projectionDebug));
                 string resultPath = Assets + label + "-" + garment + ".asset";
                 if (AssetDatabase.LoadAssetAtPath<Mesh>(resultPath) != null) throw new InvalidOperationException("Use a new label; saved QA output already exists: " + resultPath);

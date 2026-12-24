@@ -29,7 +29,7 @@ namespace Orbiters.ReFit.Editor.Tests
         [Test]
         public void OnePushedPointTakesTheFabricAroundItAlong()
         {
-            var (cloth, elastic) = Elastic(1f);
+            var (cloth, elastic) = Elastic(.5f);
             int pushed = cloth.groupOfVertex[1 + 11 * 48];
             var normal = cloth.worldVertices[cloth.groupRep[pushed]].normalized;
             var contact = new ReFitElasticCloth.Contact
@@ -64,6 +64,31 @@ namespace Orbiters.ReFit.Editor.Tests
             var cloth = Shell(new Vector3(.004f, 0f, 0f), Radius + .002f, 32, 64);
             var fit = Fit(body, cloth, body, false, out _);
             Assert.That(fit.Max(m => m.magnitude), Is.LessThan(1e-5f));
+        }
+
+        [Test]
+        public void AShapeCarriesClothingAlreadyOnTheBody()
+        {
+            var body = Shell(Vector3.zero, Radius, 24, 48);
+            // Its -x side presses 2 mm into the body, as worn.
+            var cloth = Shell(new Vector3(.004f, 0f, 0f), Radius + .002f, 32, 64);
+            var index = MeshSnapshot.BuildIndex(body);
+            var rest = new ReFitClothFit(cloth, Bindings(cloth, body), body, null, CancellationToken.None);
+            rest.Rest(null, body, null, index, null, null);
+            rest.PrepareShapes(null, body, null);
+            Assert.That(rest.Shape(body, new Vector3[body.worldVertices.Length], null, null, "still").Max(m => m.magnitude), Is.LessThan(1e-5f),
+                "A shape moving nothing leaves it as worn.");
+            var grown = body.worldVertices.Select(v => v * .3f).ToArray();
+            var shaped = rest.Shape(body, grown, null, null, "grown");
+            for (int g = 0; g < shaped.Length; g++)
+            {
+                var at = cloth.worldVertices[cloth.groupRep[g]];
+                var apart = shaped[g] - at.normalized * (Radius * .3f);
+                float outward = Vector3.Dot(apart, at.normalized), sunk = Mathf.Max(0f, Radius - at.magnitude);
+                Assert.That((apart - at.normalized * outward).magnitude, Is.LessThan(.001f), "It moves with the skin.");
+                Assert.That(outward, Is.GreaterThan(-.001f), "No part of it goes deeper than worn.");
+                Assert.That(outward, Is.LessThan(sunk + .0005f), "Where it was worn in the skin it comes out onto it at most.");
+            }
         }
 
         [Test]
@@ -114,18 +139,22 @@ namespace Orbiters.ReFit.Editor.Tests
 
         private static Vector3[] Fit(MeshSnapshot source, MeshSnapshot cloth, MeshSnapshot target, bool resized, out ReFitClothFit fit)
         {
-            var index = source.Index();
-            var bindings = new SurfaceBinding[cloth.GroupCount];
-            for (int g = 0; g < bindings.Length; g++)
+            fit = new ReFitClothFit(cloth, Bindings(cloth, source), source, null, CancellationToken.None) { resized = resized };
+            return fit.Fit(source, null, Laid(source, target), target, target.Index(), null, null, null, null);
+        }
+
+        // The bodies share their triangles: each source vertex lies on the target's own.
+        internal static ReFitBodyRegistration Laid(MeshSnapshot source, MeshSnapshot target) => source == target ? ReFitBodyRegistration.OntoItself(source)
+            : ReFitBodyRegistration.OntoItself(source).Carried(source, source.Index(), target.worldVertices.Select((p, v) => p - source.worldVertices[v]).ToArray(), target);
+
+        internal static SurfaceBinding[] Bindings(MeshSnapshot cloth, MeshSnapshot body)
+        {
+            var index = body.Index();
+            return Enumerable.Range(0, cloth.GroupCount).Select(g =>
             {
                 var hit = index.ClosestPoint(cloth.worldVertices[cloth.groupRep[g]], .1f);
-                bindings[g] = new SurfaceBinding { valid = true, triangle = hit.TriangleOrNone, bary = hit.Bary, point = hit.Position, distance = hit.Distance };
-            }
-            fit = new ReFitClothFit(cloth, bindings, source, null, CancellationToken.None) { resized = resized };
-            // The spheres share their triangles: each source vertex lies on the target's own.
-            var registration = source == target ? ReFitBodyRegistration.OntoItself(source)
-                : ReFitBodyRegistration.OntoItself(source).Carried(source, index, target.worldVertices.Select((p, v) => p - source.worldVertices[v]).ToArray(), target);
-            return fit.Fit(source, null, registration, target, target.Index(), null, null, null, null);
+                return new SurfaceBinding { valid = true, triangle = hit.TriangleOrNone, bary = hit.Bary, point = hit.Position, distance = hit.Distance };
+            }).ToArray();
         }
 
         private static (MeshSnapshot cloth, ReFitElasticCloth elastic) Elastic(float trust)
@@ -143,8 +172,44 @@ namespace Orbiters.ReFit.Editor.Tests
 
         private static MeshSnapshot Shell(Vector3 center, float radius, int rings, int segments)
         {
-            var (vertices, triangles) = ReFitDeclipTests.Sphere(center, radius, rings, segments);
+            var (vertices, triangles) = Sphere(center, radius, rings, segments);
             return MeshSnapshot.FromWorld(vertices, triangles, true);
+        }
+
+        // A closed UV sphere, its poles and seam shared, its faces turned outwards.
+        private static (Vector3[] vertices, int[] triangles) Sphere(Vector3 center, float radius, int rings, int segments)
+        {
+            var vertices = new List<Vector3> { center + Vector3.up * radius };
+            for (int r = 1; r < rings; r++)
+            {
+                float theta = Mathf.PI * r / rings;
+                for (int s = 0; s < segments; s++)
+                {
+                    float phi = 2f * Mathf.PI * s / segments;
+                    vertices.Add(center + radius * new Vector3(Mathf.Sin(theta) * Mathf.Cos(phi), Mathf.Cos(theta), Mathf.Sin(theta) * Mathf.Sin(phi)));
+                }
+            }
+            vertices.Add(center + Vector3.down * radius);
+            int south = vertices.Count - 1;
+            int Ring(int r, int s) => 1 + (r - 1) * segments + (s % segments);
+            var triangles = new List<int>();
+            void Face(int a, int b, int c)
+            {
+                var middle = (vertices[a] + vertices[b] + vertices[c]) / 3f - center;
+                bool outward = Vector3.Dot(Vector3.Cross(vertices[b] - vertices[a], vertices[c] - vertices[a]), middle) > 0f;
+                triangles.AddRange(outward ? new[] { a, b, c } : new[] { a, c, b });
+            }
+            for (int s = 0; s < segments; s++)
+            {
+                Face(0, Ring(1, s), Ring(1, s + 1));
+                Face(south, Ring(rings - 1, s), Ring(rings - 1, s + 1));
+                for (int r = 1; r < rings - 1; r++)
+                {
+                    Face(Ring(r, s), Ring(r + 1, s), Ring(r + 1, s + 1));
+                    Face(Ring(r, s), Ring(r + 1, s + 1), Ring(r, s + 1));
+                }
+            }
+            return (vertices.ToArray(), triangles.ToArray());
         }
     }
 }

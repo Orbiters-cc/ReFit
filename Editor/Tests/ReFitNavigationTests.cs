@@ -71,8 +71,6 @@ namespace Orbiters.ReFit.Editor.Tests
                 Check(typeof(ReFitWizard).GetField("targetAvatar", flags).GetValue(window) == avatar, "Shortcut lost target avatar.");
                 Check(typeof(ReFitWizard).GetField("page", flags).GetValue(window).ToString() == "Studio", "Shortcut did not open the studio.");
                 Check(typeof(ReFitWizard).GetField("madeFor", flags).GetValue(window).ToString() == "Target", "A piece worn on its avatar must default to fitting that avatar.");
-                Check(Mathf.Abs((float)typeof(ReFitWizard).GetField("clearanceTightnessPreset", flags).GetValue(window) - ReFitAutoSetup.ClothingTightness) < 0.001f,
-                    "A hoodie must default to the snug clothing fit.");
                 window.CreateGUI();
                 var header = window.rootVisualElement.Q(className: "refit-header");
                 Check(header.Query<Button>(className: "refit-header-button").ToList().Count == 2, "Navigation buttons are not both in the banner.");
@@ -100,16 +98,9 @@ namespace Orbiters.ReFit.Editor.Tests
             }
         }
 
-        /// <summary>Underwear and swimwear count as clothing; the shapes an avatar keeps on under a piece are found.</summary>
+        /// <summary>The shapes an avatar keeps on under a piece are found.</summary>
         private static void SmartDefaults()
         {
-            foreach (var name in new[] { "Jockstrap", "classicJockstrap", "Underwear", "SportBra", "Bra", "Swim Trunks", "Bikini top", "Boxers", "Lingerie_Set", "Bodysuit",
-                         "Speedo", "Swim_Suit", "Boxerbriefs", "JockstrapV2", "Thongs", "Boxer Shorts", "boxer_shorts", "bikinitop", "lingerieset" })
-                Check(Named(name), name + " was not recognised as clothing.");
-            // Loose one-pieces are left to the body clothing detection; a token inside a longer word is not clothing.
-            foreach (var name in new[] { "Bracelet", "Brass ring", "Earrings", "Zebra tail", "Hat", "Collar", "WickerOnesie", "Speedometer", "Briefcase" })
-                Check(!Named(name), name + " was taken for snug clothing by name.");
-
             var scene = EditorSceneManager.NewPreviewScene();
             var root = new GameObject("__ReFitActiveShapes");
             UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(root, scene);
@@ -143,19 +134,6 @@ namespace Orbiters.ReFit.Editor.Tests
                 Object.DestroyImmediate(clothMesh);
                 EditorSceneManager.ClosePreviewScene(scene);
             }
-        }
-
-        private static bool Named(string name)
-        {
-            var item = new GameObject(name) { hideFlags = HideFlags.HideAndDontSave };
-            var mesh = new Mesh { name = name };
-            try
-            {
-                var renderer = item.AddComponent<SkinnedMeshRenderer>();
-                renderer.sharedMesh = mesh;
-                return ReFitClothingDetection.NamedClothing(renderer);
-            }
-            finally { Object.DestroyImmediate(item); Object.DestroyImmediate(mesh); }
         }
 
         public static void ProbeCommissionEndpoint()

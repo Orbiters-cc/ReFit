@@ -45,35 +45,8 @@ namespace Orbiters.ReFit.Editor.Tests
                              $"{P(gaps[r].added, .5f)}/{P(gaps[r].added, .9f)} n={gaps[r].now.Count}"));
         }
 
-        /// <summary>
-        /// The gap over the skin by region (p50/p90 mm) of clothing at its group deltas on the body it is fitted onto, as the
-        /// engine sees them between its steps (<see cref="ReFitEngine.CoverStepCaptured"/>), with how much of it is under the skin.
-        /// </summary>
-        internal static string MeasureStep(MeshSnapshot asset, MeshSnapshot body, Vector3[] groupDeltas, string[] regions, List<Vector3> arms)
-        {
-            if (regions == null || regions.Length != body.worldVertices.Length) return "regions do not match the body";
-            var index = MeshSnapshot.BuildIndex(body);
-            var gaps = new Dictionary<string, (List<float> over, int under)>();
-            for (int v = 0; v < asset.worldVertices.Length; v++)
-            {
-                var q = asset.worldVertices[v] + groupDeltas[asset.groupOfVertex[v]];
-                var hit = index.ClosestPoint(q, Reach);
-                if (!hit.Found) continue;
-                float now = Vector3.Dot(q - hit.Position, body.FaceNormal(hit.TriangleOrNone));
-                string region = regions[body.triangles[hit.TriangleOrNone * 3]];
-                foreach (var arm in arms)
-                    if (hit.Position.y < arm.y + .01f && (hit.Position - arm).magnitude < .08f) region = "armpit";
-                if (!gaps.TryGetValue(region, out var entry)) entry = (new List<float>(), 0);
-                if (now >= 0) entry.over.Add(now); else if (now < -.001f) entry.under++;
-                gaps[region] = entry;
-            }
-            string P(List<float> values, float at) => values.Count == 0 ? "-" : (values.OrderBy(x => x).ElementAt((int)((values.Count - 1) * at)) * 1000).ToString("F1");
-            var order = new[] { "neck", "chest", "armpit", "shoulder", "upper arm", "forearm", "hand", "torso", "hips", "thigh", "shin", "foot", "other" };
-            return string.Join("; ", order.Where(gaps.ContainsKey).Select(r => $"{r} {P(gaps[r].over, .5f)}/{P(gaps[r].over, .9f)} under {gaps[r].under}"));
-        }
-
         // Each body vertex's region by its main bone's name; the upper arms' joints (world, as baked).
-        internal static string[] Regions(SkinnedMeshRenderer target, out List<Vector3> arms)
+        private static string[] Regions(SkinnedMeshRenderer target, out List<Vector3> arms)
         {
             var mesh = target.sharedMesh; var bones = target.bones; var weights = mesh.boneWeights;
             var names = bones.Select(bone => Region(bone != null ? bone.name : "")).ToArray();

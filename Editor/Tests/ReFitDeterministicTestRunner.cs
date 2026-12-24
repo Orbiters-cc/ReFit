@@ -159,9 +159,6 @@ namespace Orbiters.ReFit.Editor.Tests
                 "A followed shape the target shows is fitted with it",
                 MeshAndBlendshape_ShownFollowedShape_FittedWithTheTarget);
             RunCase(failures,
-                "Primary smoothing does not smooth transferred blendshapes",
-                TransferredBlendshapeSmoothing_IsIndependentFromPrimarySmoothing);
-            RunCase(failures,
                 "Transferred blendshape smoothing preserves explicit peak control",
                 TransferredBlendshapeSmoothing_PreservesLocalizedPeaksWhenDisabled);
             RunCase(failures,
@@ -174,32 +171,14 @@ namespace Orbiters.ReFit.Editor.Tests
                 "Lower-body cloth covers dense body peaks between its vertices",
                 ReFitSurfaceCoverageTests.RunOrThrow);
             RunCase(failures,
-                "Clearance correction adaptively tightens expanded areas",
-                ClearanceCorrection_AdaptivelyTightensExpandedAreas);
-            RunCase(failures,
-                "Clearance correction strong settings pull expanded areas closer",
-                ClearanceCorrection_StrongSettingsCanPullExpandedAreasMuchCloser);
-            RunCase(failures,
-                "High tightness keeps upper-body garment hem deltas bounded",
-                ClearanceCorrection_HighTightnessKeepsUpperBodyHemBounded);
-            RunCase(failures,
-                "Transferred blendshape stabilizes partially moved detached lace clusters",
-                TransferredBlendshape_StabilizesPartiallyMovedDetachedLaceClusters);
-            RunCase(failures,
-                "Clearance correction propagates to disconnected garment islands",
-                ClearanceCorrection_PropagatesToDisconnectedGarmentIslands);
-            RunCase(failures,
-                "Clearance correction support-propagates to ineligible detached islands",
-                ClearanceCorrection_SupportPropagatesToIneligibleDetachedIslands);
-            RunCase(failures,
-                "Clearance correction keeps transferred cap after island propagation",
-                ClearanceCorrection_PostPropagationGuardRespectsTransferredTotalCap);
+                "A detached lace follows the clothing under it into a transferred blendshape",
+                TransferredBlendshape_DetachedLaceFollowsTheClothingUnderIt);
             RunCase(failures,
                 "Blendshape-only transfer works on target-space clothing and preserves root bone",
                 BlendshapeOnly_TargetSpaceAccessory_TransfersMuscle_PreservesRootBone);
             RunCase(failures,
-                "Blendshape-only target-nested clothing matches equivalent-source tightness",
-                BlendshapeOnly_TargetNestedAccessory_MatchesEquivalentSourceTightness);
+                "Blendshape-only target-nested clothing matches the refit from an equivalent source",
+                BlendshapeOnly_TargetNestedAccessory_MatchesEquivalentSource);
             RunCase(failures,
                 "Real hoodie no-source staging preserves target authored pose",
                 RealHoodie_NoSourceStaging_PreservesTargetAuthoredPose);
@@ -439,8 +418,6 @@ namespace Orbiters.ReFit.Editor.Tests
                 {
                     maxProjectionDistance = 0.25f,
                     falloffStartDistance = 0.08f,
-                    primarySmoothingIterations = ReFitSettings.DefaultPrimarySmoothingIterations,
-                    primarySmoothingStrength = ReFitSettings.DefaultPrimarySmoothingStrength,
                     transferredBlendshapeSmoothingIterations = 0,
                     transferredBlendshapeSmoothingStrength = 0f,
                     filterByNormal = false,
@@ -450,7 +427,6 @@ namespace Orbiters.ReFit.Editor.Tests
                     keepExtraBoneVertices = true,
                     blendshapeName = "refit",
                     prefixTransferredShapes = false,
-                    offsetMode = OffsetMode.Translate,
                     recalculateNormalDeltas = false,
                     savePrefab = false,
                     proportionWarningThreshold = 1f
@@ -750,71 +726,66 @@ namespace Orbiters.ReFit.Editor.Tests
         }
 
         // A followed shape the target shows is fitted with it by the cloth fit: the refit with the transferred shape at the body's
-        // weight covers the shaped body, the refit alone covers the body without the shape. The passes without the cloth fit fit
-        // at zero, as before. (Shown at 25 %: further out, the fixture's coarse source grid carried by the muscle's sharp bump
+        // weight covers the shaped body, the refit alone covers the body without the shape. (Shown at 25 %: further out, the fixture's coarse source grid carried by the muscle's sharp bump
         // misses too much of it, and the cloth fit gives way.)
         private static void MeshAndBlendshape_ShownFollowedShape_FittedWithTheTarget()
         {
-            foreach (var (clothFit, weight) in new[] { (true, 25f), (false, 100f) })
-                using (var fixture = ReFitTestFixture.Create())
+            const float weight = 25f;
+            using (var fixture = ReFitTestFixture.Create())
+            {
+                var request = BuildMeshAndBlendshapeRequest(fixture, fixture.sourceSpaceAccessory.renderer, false);
+                var zero = new ReFitEngine().Run(request);
+                fixture.target.renderer.SetBlendShapeWeight(fixture.target.mesh.GetBlendShapeIndex(BodyShapeName), weight);
+                request = BuildMeshAndBlendshapeRequest(fixture, fixture.sourceSpaceAccessory.renderer, false);
+                var shown = new ReFitEngine().Run(request);
+                try
                 {
-                    string path = clothFit ? "cloth fit" : "without the cloth fit";
-                    var request = BuildMeshAndBlendshapeRequest(fixture, fixture.sourceSpaceAccessory.renderer, false);
-                    request.settings.clothFit = clothFit;
-                    var zero = new ReFitEngine().Run(request);
-                    fixture.target.renderer.SetBlendShapeWeight(fixture.target.mesh.GetBlendShapeIndex(BodyShapeName), weight);
-                    request = BuildMeshAndBlendshapeRequest(fixture, fixture.sourceSpaceAccessory.renderer, false);
-                    request.settings.clothFit = clothFit;
-                    var shown = new ReFitEngine().Run(request);
-                    try
+                    AssertComputationSucceeded(zero);
+                    AssertComputationSucceeded(shown);
+                    AssertTrue(!zero.report.messages.Exists(m => m.code == "followed-shapes-shown"),
+                        "A followed shape at zero was reported shown.");
+                    AssertTrue(shown.report.messages.Exists(m => m.code == "followed-shapes-shown"),
+                        "The followed shape the target shows was fitted at zero.");
+                    AssertTrue(!shown.report.messages.Exists(m => m.code == "followed-shapes-zero"),
+                        "The shape the target shows was not fitted.");
+                    AssertTransferredMuscleShape(shown.mesh, SingleSecondaryShape(shown));
+                    int zeroOn = ClothingUnderBody(fixture, zero, weight, out float zeroOnDepth);
+                    int zeroOff = ClothingUnderBody(fixture, zero, 0f, out float zeroOffDepth);
+                    int shownOn = ClothingUnderBody(fixture, shown, weight, out float shownOnDepth);
+                    int shownOff = ClothingUnderBody(fixture, shown, 0f, out float shownOffDepth);
+                    Debug.Log($"[ReFit Tests] Shown followed shape: under the body with the shape on {zeroOn} " +
+                              $"({zeroOnDepth * 1000f:0.0} mm) fitted at zero, {shownOn} ({shownOnDepth * 1000f:0.0} mm) fitted with it; " +
+                              $"off {zeroOff} ({zeroOffDepth * 1000f:0.0} mm), {shownOff} ({shownOffDepth * 1000f:0.0} mm).");
+                    AssertTrue(shownOn <= zeroOn, $"Fitted with the shape, {shownOn} clothing vertices lie under the shaped body " +
+                                                  $"({zeroOn} fitted at zero).");
+                    AssertTrue(shownOff <= zeroOff + ShownShapeOffSlack, $"Without the shape, {shownOff} clothing vertices lie under " +
+                                                                         $"the body ({zeroOff} fitted at zero).");
+                    // Without the shape both refits are the clothing on the body without it: fitted there, or draped back to it. The
+                    // drape taking the shape away only pushes: fabric the shape pushed out stays out where the skin allows, never as
+                    // far as the shape moves the clothing.
+                    var zeroPrimary = GetBlendShapeDeltas(zero.mesh, zero.primaryShapeName);
+                    var shownPrimary = GetBlendShapeDeltas(shown.mesh, shown.primaryShapeName);
+                    var shownShape = GetBlendShapeDeltas(shown.mesh, SingleSecondaryShape(shown));
+                    float apart = 0f, moved = 0f;
+                    for (int i = 0; i < zeroPrimary.Length; i++)
                     {
-                        AssertComputationSucceeded(zero);
-                        AssertComputationSucceeded(shown);
-                        AssertTrue(!zero.report.messages.Exists(m => m.code == "followed-shapes-shown"),
-                            $"{path}: a followed shape at zero was reported shown.");
-                        AssertTrue(shown.report.messages.Exists(m => m.code == "followed-shapes-shown"),
-                            $"{path}: the followed shape the target shows was fitted at zero.");
-                        bool atZero = shown.report.messages.Exists(m => m.code == "followed-shapes-zero");
-                        AssertTrue(atZero != clothFit, clothFit ? "The cloth fit did not fit the shape the target shows."
-                            : "The passes without the cloth fit did not fit the shape at zero.");
-                        AssertTransferredMuscleShape(shown.mesh, SingleSecondaryShape(shown));
-                        int zeroOn = ClothingUnderBody(fixture, zero, weight, out float zeroOnDepth);
-                        int zeroOff = ClothingUnderBody(fixture, zero, 0f, out float zeroOffDepth);
-                        int shownOn = ClothingUnderBody(fixture, shown, weight, out float shownOnDepth);
-                        int shownOff = ClothingUnderBody(fixture, shown, 0f, out float shownOffDepth);
-                        Debug.Log($"[ReFit Tests] Shown followed shape ({path}): under the body with the shape on {zeroOn} " +
-                                  $"({zeroOnDepth * 1000f:0.0} mm) fitted at zero, {shownOn} ({shownOnDepth * 1000f:0.0} mm) fitted with it; " +
-                                  $"off {zeroOff} ({zeroOffDepth * 1000f:0.0} mm), {shownOff} ({shownOffDepth * 1000f:0.0} mm).");
-                        AssertTrue(shownOn <= zeroOn, $"{path}: fitted with the shape, {shownOn} clothing vertices lie under the shaped body " +
-                                                      $"({zeroOn} fitted at zero).");
-                        AssertTrue(shownOff <= zeroOff + ShownShapeOffSlack, $"{path}: without the shape, {shownOff} clothing vertices lie under " +
-                                                                             $"the body ({zeroOff} fitted at zero).");
-                        // Without the shape both refits are the clothing on the body without it: fitted there, or draped back to it. The
-                        // drape taking the shape away only pushes: fabric the shape pushed out stays out where the skin allows, never as
-                        // far as the shape moves the clothing. Fitted at zero, they are the same refit.
-                        var zeroPrimary = GetBlendShapeDeltas(zero.mesh, zero.primaryShapeName);
-                        var shownPrimary = GetBlendShapeDeltas(shown.mesh, shown.primaryShapeName);
-                        var shownShape = GetBlendShapeDeltas(shown.mesh, SingleSecondaryShape(shown));
-                        float apart = 0f, moved = 0f;
-                        for (int i = 0; i < zeroPrimary.Length; i++)
-                        {
-                            apart += (zeroPrimary[i] - shownPrimary[i]).magnitude;
-                            moved += shownShape[i].magnitude * weight / 100f;
-                        }
-                        apart /= Mathf.Max(1, zeroPrimary.Length);
-                        moved /= Mathf.Max(1, zeroPrimary.Length);
-                        Debug.Log($"[ReFit Tests] Shown followed shape ({path}): the refits without the shape lie {apart * 1000f:0.00} mm apart on average; " +
-                                  $"the shape as shown moves the clothing {moved * 1000f:0.00} mm.");
-                        AssertLessOrEqual(apart, clothFit ? moved * .5f : PrimaryRefitDriftTolerance,
-                            $"{path}: the refit giving the shape back lies {apart * 1000f:0.0} mm from the fit at zero on average, the shape as " +
-                            $"shown moves the clothing {moved * 1000f:0.0} mm.");
+                        apart += (zeroPrimary[i] - shownPrimary[i]).magnitude;
+                        moved += shownShape[i].magnitude * weight / 100f;
                     }
-                    finally
-                    {
-                        DestroyComputationMesh(zero);
-                        DestroyComputationMesh(shown);
-                    }
+                    apart /= Mathf.Max(1, zeroPrimary.Length);
+                    moved /= Mathf.Max(1, zeroPrimary.Length);
+                    Debug.Log($"[ReFit Tests] Shown followed shape: the refits without the shape lie {apart * 1000f:0.00} mm apart on average; " +
+                              $"the shape as shown moves the clothing {moved * 1000f:0.00} mm.");
+                    AssertLessOrEqual(apart, moved * .5f,
+                        $"The refit giving the shape back lies {apart * 1000f:0.0} mm from the fit at zero on average, the shape as " +
+                        $"shown moves the clothing {moved * 1000f:0.0} mm.");
                 }
+                finally
+                {
+                    DestroyComputationMesh(zero);
+                    DestroyComputationMesh(shown);
+                }
+            }
         }
 
         // Taking the shape away drapes from the fit over the body without it, instead of fitting that body directly.
@@ -842,48 +813,6 @@ namespace Orbiters.ReFit.Editor.Tests
                 deepest = Mathf.Max(deepest, depth);
             }
             return under;
-        }
-
-        private static void TransferredBlendshapeSmoothing_IsIndependentFromPrimarySmoothing()
-        {
-            using (var fixture = ReFitTestFixture.Create())
-            {
-                AddLocalizedPeakBlendshape(fixture.target.mesh, LocalizedPeakShapeName);
-
-                var baselineRequest = BuildMeshAndBlendshapeRequest(fixture, fixture.sourceSpaceAccessory.renderer, false);
-                baselineRequest.targetBlendshape = LocalizedPeakShapeName;
-                baselineRequest.settings.primarySmoothingIterations = 0;
-                baselineRequest.settings.primarySmoothingStrength = 0f;
-                baselineRequest.settings.transferredBlendshapeSmoothingIterations = 0;
-                baselineRequest.settings.transferredBlendshapeSmoothingStrength = 0f;
-
-                var highPrimaryRequest = BuildMeshAndBlendshapeRequest(fixture, fixture.sourceSpaceAccessory.renderer, false);
-                highPrimaryRequest.targetBlendshape = LocalizedPeakShapeName;
-                highPrimaryRequest.settings.primarySmoothingIterations = 8;
-                highPrimaryRequest.settings.primarySmoothingStrength = 1f;
-                highPrimaryRequest.settings.transferredBlendshapeSmoothingIterations = 0;
-                highPrimaryRequest.settings.transferredBlendshapeSmoothingStrength = 0f;
-
-                var baseline = new ReFitEngine().Run(baselineRequest);
-                var highPrimary = new ReFitEngine().Run(highPrimaryRequest);
-                try
-                {
-                    AssertComputationSucceeded(baseline);
-                    AssertComputationSucceeded(highPrimary);
-
-                    float maxDelta = MaxBlendShapeDifference(
-                        baseline.mesh, SingleSecondaryShape(baseline),
-                        highPrimary.mesh, SingleSecondaryShape(highPrimary));
-
-                    AssertLessOrEqual(maxDelta, 0.0001f,
-                        "Changing primary refit smoothing changed the transferred blendshape even though transferred smoothing was disabled.");
-                }
-                finally
-                {
-                    DestroyComputationMesh(baseline);
-                    DestroyComputationMesh(highPrimary);
-                }
-            }
         }
 
         private static void TransferredBlendshapeSmoothing_PreservesLocalizedPeaksWhenDisabled()
@@ -939,22 +868,22 @@ namespace Orbiters.ReFit.Editor.Tests
                 {
                     AssertComputationSucceeded(comp);
 
-                    var metrics = MeasureTransferredClearance(fixture, comp, request.settings, null);
+                    var metrics = MeasureTransferredClearance(fixture, comp);
 
                     Debug.Log(
                         $"[ReFit Tests] Signed clearance: tested={metrics.tested}, flips={metrics.signFlips}, " +
-                        $"sourceMin={metrics.minSourceClearance:0.000000}, desiredMin={metrics.minDesiredClearance:0.000000}, " +
-                        $"shapedMin={metrics.minShapedClearance:0.000000}, maxBelowDesired={metrics.maxBelowDesired:0.000000}, " +
+                        $"sourceMin={metrics.minSourceClearance:0.000000}, " +
+                        $"shapedMin={metrics.minShapedClearance:0.000000}, " +
                         $"maxLoss={metrics.maxClearanceLoss:0.000000}");
 
                     AssertGreater(metrics.tested, 20,
                         "Signed-clearance test did not find enough high-confidence clothing/body projection pairs.");
                     AssertTrue(metrics.signFlips == 0,
                         $"Transferred blendshape moved {metrics.signFlips} clothing vertices under the shaped target skin.");
-                    AssertGreater(metrics.minShapedClearance, request.settings.clearanceMinimumSafetyDistance,
+                    AssertGreater(metrics.minShapedClearance, 0.002f,
                         "Transferred blendshape did not keep the clothing safely above the shaped target skin.");
-                    AssertLessOrEqual(metrics.maxBelowDesired, 0.006f,
-                        "Transferred blendshape fell too far below the adaptive clearance target.");
+                    AssertLessOrEqual(metrics.maxClearanceLoss, 0.006f,
+                        "Transferred blendshape gave away too much of the clothing's distance to the skin.");
                 }
                 finally
                 {
@@ -963,755 +892,44 @@ namespace Orbiters.ReFit.Editor.Tests
             }
         }
 
-        private static void ClearanceCorrection_AdaptivelyTightensExpandedAreas()
-        {
-            using (var fixture = ReFitTestFixture.Create())
-            {
-                var disabledRequest = BuildLegacyMeshAndBlendshapeRequest(fixture, fixture.sourceSpaceAccessory.renderer, false);
-                disabledRequest.settings.enableClearanceCorrection = false;
-                var enabledRequest = BuildLegacyMeshAndBlendshapeRequest(fixture, fixture.sourceSpaceAccessory.renderer, false);
-                enabledRequest.settings.enableClearanceCorrection = true;
-
-                var disabled = new ReFitEngine().Run(disabledRequest);
-                var enabled = new ReFitEngine().Run(enabledRequest);
-                try
-                {
-                    AssertComputationSucceeded(disabled);
-                    AssertComputationSucceeded(enabled);
-                    AssertTrue(enabled.clearanceCorrectionStats != null && enabled.clearanceCorrectionStats.HasCorrections,
-                        "Clearance correction did not report any correction on the expanded-body fixture.");
-
-                    Func<Vector3, bool> chest = v => Mathf.Abs(v.x) <= 0.5f && v.y >= 0.75f && v.y <= 1.35f;
-                    var disabledMetrics = MeasureTransferredClearance(fixture, disabled, enabledRequest.settings, chest);
-                    var enabledMetrics = MeasureTransferredClearance(fixture, enabled, enabledRequest.settings, chest);
-
-                    Debug.Log(
-                        $"[ReFit Tests] Adaptive clearance: disabledAvg={disabledMetrics.averageShapedClearance:0.000000}, " +
-                        $"enabledAvg={enabledMetrics.averageShapedClearance:0.000000}, " +
-                        $"enabledBelowDesired={enabledMetrics.maxBelowDesired:0.000000}, " +
-                        $"stats={enabled.clearanceCorrectionStats.Summary("aggregate")}");
-
-                    AssertGreater(disabledMetrics.tested, 4,
-                        "Adaptive clearance test did not sample enough expanded chest vertices.");
-                    AssertGreater(disabledMetrics.averageShapedClearance - enabledMetrics.averageShapedClearance, 0.002f,
-                        "Clearance correction did not make expanded chest clothing measurably tighter.");
-                    AssertGreater(enabledMetrics.minShapedClearance, enabledRequest.settings.clearanceMinimumSafetyDistance,
-                        "Adaptive clearance correction pushed clothing too close to or under the body.");
-                    AssertLessOrEqual(enabledMetrics.maxBelowDesired, 0.006f,
-                        "Adaptive clearance correction did not stay close enough to its desired clearance.");
-                }
-                finally
-                {
-                    DestroyComputationMesh(disabled);
-                    DestroyComputationMesh(enabled);
-                }
-            }
-        }
-
-        private static void ClearanceCorrection_StrongSettingsCanPullExpandedAreasMuchCloser()
-        {
-            using (var fixture = ReFitTestFixture.Create())
-            {
-                var defaultRequest = BuildLegacyMeshAndBlendshapeRequest(fixture, fixture.sourceSpaceAccessory.renderer, false);
-                defaultRequest.settings.enableClearanceCorrection = true;
-
-                var strongRequest = BuildLegacyMeshAndBlendshapeRequest(fixture, fixture.sourceSpaceAccessory.renderer, false);
-                strongRequest.settings.enableClearanceCorrection = true;
-                strongRequest.settings.clearanceTightnessFactor = 0f;
-                strongRequest.settings.clearanceMinimumSafetyDistance = 0.001f;
-                strongRequest.settings.clearanceMaxInwardCorrection = 0.2f;
-                strongRequest.settings.clearanceInwardStrength = 1f;
-                strongRequest.settings.clearanceExpansionStart = 0f;
-                strongRequest.settings.clearanceExpansionFull = 0.01f;
-                strongRequest.settings.clearanceSmoothingIterations = 0;
-                strongRequest.settings.clearanceSmoothingStrength = 0f;
-
-                var defaultComp = new ReFitEngine().Run(defaultRequest);
-                var strongComp = new ReFitEngine().Run(strongRequest);
-                try
-                {
-                    AssertComputationSucceeded(defaultComp);
-                    AssertComputationSucceeded(strongComp);
-
-                    Func<Vector3, bool> chest = v => Mathf.Abs(v.x) <= 0.5f && v.y >= 0.75f && v.y <= 1.35f;
-                    var defaultMetrics = MeasureTransferredClearance(fixture, defaultComp, defaultRequest.settings, chest);
-                    var strongMetrics = MeasureTransferredClearance(fixture, strongComp, strongRequest.settings, chest);
-
-                    Debug.Log(
-                        $"[ReFit Tests] Strong clearance: defaultAvg={defaultMetrics.averageShapedClearance:0.000000}, " +
-                        $"strongAvg={strongMetrics.averageShapedClearance:0.000000}, " +
-                        $"strongMin={strongMetrics.minShapedClearance:0.000000}, strongDesiredMin={strongMetrics.minDesiredClearance:0.000000}");
-
-                    AssertGreater(defaultMetrics.tested, 4,
-                        "Strong clearance test did not sample enough expanded chest vertices.");
-                    AssertGreater(defaultMetrics.averageShapedClearance - strongMetrics.averageShapedClearance, 0.004f,
-                        "Strong clearance settings did not pull expanded chest clothing materially closer than the defaults.");
-                    AssertGreater(strongMetrics.minShapedClearance, 0f,
-                        "Strong clearance settings pushed clothing under the body.");
-                }
-                finally
-                {
-                    DestroyComputationMesh(defaultComp);
-                    DestroyComputationMesh(strongComp);
-                }
-            }
-        }
-
-        private static void ClearanceCorrection_HighTightnessKeepsUpperBodyHemBounded()
-        {
-            using (var fixture = ReFitTestFixture.Create())
-            {
-                var request = BuildLegacyMeshAndBlendshapeRequest(fixture, fixture.sourceSpaceAccessory.renderer, false);
-                ApplyHighTightnessSettings(request.settings);
-
-                var comp = new ReFitEngine().Run(request);
-                try
-                {
-                    AssertComputationSucceeded(comp);
-                    AssertTrue(comp.debugPrimaryRawLocalDeltas != null,
-                        "High-tightness run did not keep raw primary debug deltas.");
-                    AssertTrue(comp.debugSecondaryRawLocalDeltas != null && comp.debugSecondaryRawLocalDeltas.Length == 1 &&
-                               comp.debugSecondaryRawLocalDeltas[0] != null,
-                        "High-tightness run did not keep raw transferred debug deltas.");
-
-                    var primary = GetBlendShapeDeltas(comp.mesh, comp.primaryShapeName);
-                    var secondary = GetBlendShapeDeltas(comp.mesh, SingleSecondaryShape(comp));
-                    var rawSecondary = comp.debugSecondaryRawLocalDeltas[0];
-                    Func<Vector3, bool> lowerHem = v => Mathf.Abs(v.x) <= 0.55f && v.y <= 0.45f;
-                    Func<Vector3, bool> torso = v => Mathf.Abs(v.x) <= 0.45f && v.y >= 0.75f && v.y <= 1.35f;
-
-                    float primaryHemMax = MaxLocalDeltaMagnitude(comp.mesh, primary, lowerHem);
-                    float secondaryHemMax = MaxLocalDeltaMagnitude(comp.mesh, secondary, lowerHem);
-                    float boundaryCorrectionMax = MaxBoundaryCorrectionMagnitude(comp.mesh, rawSecondary, secondary);
-                    float torsoCorrectionAverage = AverageCorrectionMagnitude(comp.mesh, rawSecondary, secondary, torso);
-
-                    Debug.Log(
-                        $"[ReFit Tests] High-tightness hem: primaryMax={primaryHemMax * 1000f:0.###}mm, " +
-                        $"secondaryMax={secondaryHemMax * 1000f:0.###}mm, " +
-                        $"boundaryCorrectionMax={boundaryCorrectionMax * 1000f:0.###}mm, " +
-                        $"torsoCorrectionAvg={torsoCorrectionAverage * 1000f:0.###}mm, " +
-                        $"stats={comp.clearanceCorrectionStats?.Summary("aggregate")}");
-
-                    AssertLessOrEqual(primaryHemMax, 0.055f,
-                        "High tightness created an excessive primary refit delta on the lower hem.");
-                    AssertLessOrEqual(secondaryHemMax, 0.055f,
-                        "High tightness created an excessive transferred-shape delta on the lower hem.");
-                    AssertLessOrEqual(boundaryCorrectionMax, 0.012f,
-                        "High tightness applied a large transferred clearance correction on an open boundary vertex.");
-                    AssertGreater(torsoCorrectionAverage, 0.004f,
-                        "High tightness did not apply a measurable transferred clearance correction on the torso.");
-                }
-                finally
-                {
-                    DestroyComputationMesh(comp);
-                }
-            }
-        }
-
-        private static void TransferredBlendshape_StabilizesPartiallyMovedDetachedLaceClusters()
+        private static void TransferredBlendshape_DetachedLaceFollowsTheClothingUnderIt()
         {
             using (var fixture = ReFitTestFixture.Create())
             {
                 AddPartialTransferLaceCluster(fixture.sourceSpaceAccessory.mesh, fixture.sourceSpaceAccessory.renderer);
-
-                var disabledRequest = BuildLegacyMeshAndBlendshapeRequest(fixture, fixture.sourceSpaceAccessory.renderer, false);
-                disabledRequest.settings.enableClearanceCorrection = false;
-                disabledRequest.settings.stabilizeDetachedTransferredComponents = false;
-
-                var enabledRequest = BuildLegacyMeshAndBlendshapeRequest(fixture, fixture.sourceSpaceAccessory.renderer, false);
-                enabledRequest.settings.enableClearanceCorrection = false;
-                enabledRequest.settings.stabilizeDetachedTransferredComponents = true;
-
-                var disabled = new ReFitEngine().Run(disabledRequest);
-                var enabled = new ReFitEngine().Run(enabledRequest);
+                var comp = new ReFitEngine().Run(BuildMeshAndBlendshapeRequest(fixture, fixture.sourceSpaceAccessory.renderer, false));
                 try
                 {
-                    AssertComputationSucceeded(disabled);
-                    AssertComputationSucceeded(enabled);
-                    AssertTrue(disabled.debugSecondaryRawLocalDeltas != null &&
-                               disabled.debugSecondaryRawLocalDeltas.Length == 1 &&
-                               disabled.debugSecondaryRawLocalDeltas[0] != null,
-                        "Disabled detached-lace fixture did not expose raw transferred deltas.");
-                    AssertTrue(enabled.debugSecondaryRawLocalDeltas != null &&
-                               enabled.debugSecondaryRawLocalDeltas.Length == 1 &&
-                               enabled.debugSecondaryRawLocalDeltas[0] != null,
-                        "Enabled detached-lace fixture did not expose raw transferred deltas.");
-
-                    var disabledRaw = disabled.debugSecondaryRawLocalDeltas[0];
-                    var enabledRaw = enabled.debugSecondaryRawLocalDeltas[0];
+                    AssertComputationSucceeded(comp);
+                    var primary = GetBlendShapeDeltas(comp.mesh, comp.primaryShapeName);
+                    var shape = GetBlendShapeDeltas(comp.mesh, SingleSecondaryShape(comp));
                     Func<Vector3, bool> lace = v =>
                         Mathf.Abs(v.x) <= 0.13f && v.y >= 0.4f && v.y <= 1.32f && v.z >= 0.09f && v.z <= 0.13f;
-                    Func<Vector3, bool> lowerLace = v => lace(v) && v.y <= 0.72f;
                     Func<Vector3, bool> laceSupport = v =>
                         !lace(v) && Mathf.Abs(v.x) <= 0.48f && v.y >= 0.36f && v.y <= 1.34f && v.z <= 0.085f;
-
-                    var disabledArtifacts = MeasureShapeArtifacts(
-                        disabled.mesh, disabled.debugPrimaryRawLocalDeltas, disabledRaw, lace);
-                    var enabledArtifacts = MeasureShapeArtifacts(
-                        enabled.mesh, enabled.debugPrimaryRawLocalDeltas, enabledRaw, lace);
-                    var disabledSurface = MeasureSurfaceFollowRelation(
-                        disabled.mesh, disabled.debugPrimaryRawLocalDeltas, disabledRaw, lace, laceSupport);
-                    var enabledSurface = MeasureSurfaceFollowRelation(
-                        enabled.mesh, enabled.debugPrimaryRawLocalDeltas, enabledRaw, lace, laceSupport);
-                    float disabledLowerZ = AverageLocalDeltaZ(disabled.mesh, disabledRaw, lowerLace);
-                    float enabledLowerZ = AverageLocalDeltaZ(enabled.mesh, enabledRaw, lowerLace);
-
+                    var artifacts = MeasureShapeArtifacts(comp.mesh, primary, shape, lace);
+                    var surface = MeasureSurfaceFollowRelation(comp.mesh, primary, shape, lace, laceSupport);
                     Debug.Log(
-                        $"[ReFit Tests] Detached transferred lace coherence: " +
-                        $"disabledLowerZ={disabledLowerZ * 1000f:0.###}mm, " +
-                        $"enabledLowerZ={enabledLowerZ * 1000f:0.###}mm, " +
-                        $"disabledJump={disabledArtifacts.maxCorrectionJump * 1000f:0.###}mm, " +
-                        $"enabledJump={enabledArtifacts.maxCorrectionJump * 1000f:0.###}mm, " +
-                        $"disabledEdgeRatio={disabledArtifacts.maxEdgeRatio:0.###}, " +
-                        $"enabledEdgeRatio={enabledArtifacts.maxEdgeRatio:0.###}, " +
-                        $"disabledSurfaceResidual95={disabledSurface.p95SupportResidual * 1000f:0.###}mm, " +
-                        $"enabledSurfaceResidual95={enabledSurface.p95SupportResidual * 1000f:0.###}mm, " +
-                        $"disabledDistanceDrift95={disabledSurface.p95DistanceDrift * 1000f:0.###}mm, " +
-                        $"enabledDistanceDrift95={enabledSurface.p95DistanceDrift * 1000f:0.###}mm");
+                        $"[ReFit Tests] Detached transferred lace: least={artifacts.minCorrection * 1000f:0.###}mm, " +
+                        $"jump={artifacts.maxCorrectionJump * 1000f:0.###}mm, edgeRatio={artifacts.maxEdgeRatio:0.###}, " +
+                        $"surfaceResidual95={surface.p95SupportResidual * 1000f:0.###}mm, distanceDrift95={surface.p95DistanceDrift * 1000f:0.###}mm");
 
-                    AssertGreater(disabledArtifacts.maxEdgeRatio, 1.2f,
-                        "Detached lace fixture did not reproduce the raw partial-transfer edge stretch.");
-                    AssertGreater(disabledArtifacts.maxCorrectionJump, 0.02f,
-                        "Detached lace fixture did not reproduce the raw partial-transfer delta discontinuity.");
-                    AssertGreater(disabledSurface.p95SupportResidual, 0.018f,
-                        "Detached lace fixture did not reproduce a measurable lace-to-shell transfer mismatch.");
-                    AssertGreater(enabledLowerZ - disabledLowerZ, 0.018f,
-                        "Detached lace coherence did not move the lower lace section with the supported section.");
-                    AssertGreater(enabledArtifacts.minCorrection, 0.002f,
-                        "Detached lace coherence left a near-static section in the lace cluster.");
-                    AssertLessOrEqual(enabledSurface.p95SupportResidual, disabledSurface.p95SupportResidual * 0.72f,
-                        "Detached lace coherence did not make the whole lace follow the nearby hoodie surface.");
-                    AssertLessOrEqual(enabledSurface.p95DistanceDrift, 0.012f,
-                        "Detached lace coherence changed the lace-to-hoodie surface distance too much.");
-                    AssertLessOrEqual(enabledArtifacts.maxCorrectionJump, 0.012f,
-                        "Detached lace coherence left a sharp transferred-delta jump in the lace cluster.");
-                    AssertLessOrEqual(enabledArtifacts.maxEdgeRatio, 1.2f,
-                        "Detached lace coherence left visible stretch/collapse in the raw transferred lace shape.");
-                    AssertReportContains(enabled.report, "detached-component-coherence",
-                        "Detached lace coherence did not emit its stabilization diagnostic.");
+                    AssertGreater(artifacts.minCorrection, 0.002f,
+                        "A part of the lace stayed where it was while the clothing under it moved.");
+                    AssertLessOrEqual(surface.p95SupportResidual, 0.013f,
+                        "The lace did not follow the clothing under it.");
+                    AssertLessOrEqual(surface.p95DistanceDrift, 0.012f,
+                        "The lace left the clothing it lies on.");
+                    AssertLessOrEqual(artifacts.maxCorrectionJump, 0.012f,
+                        "The transferred shape breaks between two parts of the lace.");
+                    AssertLessOrEqual(artifacts.maxEdgeRatio, 1.2f,
+                        "The transferred shape stretched or collapsed the lace.");
                 }
                 finally
                 {
-                    DestroyComputationMesh(disabled);
-                    DestroyComputationMesh(enabled);
+                    DestroyComputationMesh(comp);
                 }
             }
-        }
-
-        private static void ClearanceCorrection_PropagatesToDisconnectedGarmentIslands()
-        {
-            using (var fixture = ReFitTestFixture.Create())
-            {
-                AddDetachedChestIsland(fixture.sourceSpaceAccessory.mesh, fixture.sourceSpaceAccessory.renderer);
-
-                var disabledRequest = BuildLegacyMeshAndBlendshapeRequest(fixture, fixture.sourceSpaceAccessory.renderer, false);
-                ApplyHighTightnessSettings(disabledRequest.settings);
-                disabledRequest.settings.clearancePropagateDisconnectedIslands = false;
-                disabledRequest.settings.clearanceOpenBoundaryCorrectionScale = 0f;
-
-                var enabledRequest = BuildLegacyMeshAndBlendshapeRequest(fixture, fixture.sourceSpaceAccessory.renderer, false);
-                ApplyHighTightnessSettings(enabledRequest.settings);
-                enabledRequest.settings.clearancePropagateDisconnectedIslands = true;
-                enabledRequest.settings.clearanceOpenBoundaryCorrectionScale = 0f;
-                enabledRequest.settings.clearanceIslandPropagationStrength = 1f;
-                enabledRequest.settings.clearanceIslandPropagationSearchDistance = 0.14f;
-                enabledRequest.settings.clearanceMaxIslandPropagationCorrection = 0.08f;
-                enabledRequest.settings.clearanceIslandPropagationMinDonorCorrection = 0.0005f;
-
-                var disabled = new ReFitEngine().Run(disabledRequest);
-                var enabled = new ReFitEngine().Run(enabledRequest);
-                try
-                {
-                    AssertComputationSucceeded(disabled);
-                    AssertComputationSucceeded(enabled);
-                    AssertTrue(enabled.clearanceCorrectionStats != null &&
-                               enabled.clearanceCorrectionStats.propagatedIslandGroups > 0,
-                        "Disconnected island propagation did not report any propagated groups.");
-
-                    var disabledSecondary = GetBlendShapeDeltas(disabled.mesh, SingleSecondaryShape(disabled));
-                    var enabledSecondary = GetBlendShapeDeltas(enabled.mesh, SingleSecondaryShape(enabled));
-                    var disabledRaw = disabled.debugSecondaryRawLocalDeltas[0];
-                    var enabledRaw = enabled.debugSecondaryRawLocalDeltas[0];
-                    Func<Vector3, bool> detachedIsland = v =>
-                        Mathf.Abs(v.x) <= 0.24f && v.y >= 0.9f && v.y <= 1.3f && v.z >= 0.085f;
-                    Func<Vector3, bool> torsoShell = v =>
-                        Mathf.Abs(v.x) <= 0.45f && v.y >= 0.85f && v.y <= 1.35f && v.z < 0.06f;
-
-                    float disabledIslandCorrection = AverageCorrectionMagnitude(
-                        disabled.mesh, disabledRaw, disabledSecondary, detachedIsland);
-                    float enabledIslandCorrection = AverageCorrectionMagnitude(
-                        enabled.mesh, enabledRaw, enabledSecondary, detachedIsland);
-                    float enabledTorsoCorrection = AverageCorrectionMagnitude(
-                        enabled.mesh, enabledRaw, enabledSecondary, torsoShell);
-                    float enabledMaxCorrection = MaxCorrectionMagnitude(
-                        enabled.mesh, enabledRaw, enabledSecondary, v => true);
-                    var enabledIslandArtifacts = MeasureCorrectionArtifacts(
-                        enabled.mesh, enabledRaw, enabledSecondary, detachedIsland);
-
-                    Debug.Log(
-                        $"[ReFit Tests] Disconnected island propagation: disabledIsland={disabledIslandCorrection * 1000f:0.###}mm, " +
-                        $"enabledIsland={enabledIslandCorrection * 1000f:0.###}mm, " +
-                        $"enabledMax={enabledMaxCorrection * 1000f:0.###}mm, " +
-                        $"enabledTorso={enabledTorsoCorrection * 1000f:0.###}mm, " +
-                        $"islandMin={enabledIslandArtifacts.minCorrection * 1000f:0.###}mm, " +
-                        $"islandJump={enabledIslandArtifacts.maxCorrectionJump * 1000f:0.###}mm, " +
-                        $"islandEdgeRatio={enabledIslandArtifacts.maxEdgeRatio:0.###}, " +
-                        $"stats={enabled.clearanceCorrectionStats.Summary("aggregate")}");
-
-                    AssertGreater(enabledIslandCorrection - disabledIslandCorrection, 0.003f,
-                        "Disconnected island propagation did not materially increase correction on the detached island.");
-                    AssertGreater(enabledIslandCorrection, enabledTorsoCorrection * 0.3f,
-                        "Detached island correction is still far below nearby corrected torso surface.");
-                    AssertGreater(enabledIslandArtifacts.vertices, 20,
-                        "Detached lace fixture did not contain enough vertices to measure whole-component propagation.");
-                    AssertGreater(enabledIslandArtifacts.edges, 0,
-                        "Detached lace artifact check did not measure any lace edges.");
-                    AssertGreater(enabledIslandArtifacts.minCorrection, enabledIslandCorrection * 0.45f,
-                        "Disconnected island propagation only affected part of the detached lace component.");
-                    AssertLessOrEqual(enabledIslandArtifacts.maxCorrectionJump, 0.014f,
-                        "Disconnected island propagation introduced a sharp correction jump inside the detached lace.");
-                    AssertLessOrEqual(enabledIslandArtifacts.maxEdgeRatio, 1.35f,
-                        "Disconnected island propagation stretched or collapsed the detached lace too much.");
-                    AssertLessOrEqual(enabledMaxCorrection, enabledRequest.settings.clearanceMaxTransferredTotalCorrection + 0.006f,
-                        "Disconnected island propagation let transferred clearance correction exceed its total per-group budget.");
-                }
-                finally
-                {
-                    DestroyComputationMesh(disabled);
-                    DestroyComputationMesh(enabled);
-                }
-            }
-        }
-
-        private static void ClearanceCorrection_SupportPropagatesToIneligibleDetachedIslands()
-        {
-            const int shellColumns = 7;
-            const int shellRows = 5;
-            int shellCount = shellColumns * shellRows;
-            int laceStart = shellCount;
-            const int laceColumns = 2;
-            const int laceRows = 14;
-            const int laceCount = laceColumns * laceRows;
-            int unsupportedStart = laceStart + laceCount;
-            const int unsupportedCount = 3;
-            int groupCount = shellCount + laceCount + unsupportedCount;
-
-            var vertices = new Vector3[groupCount];
-            var triangles = new List<int>();
-            for (int y = 0; y < shellRows; y++)
-            {
-                for (int x = 0; x < shellColumns; x++)
-                {
-                    int i = y * shellColumns + x;
-                    vertices[i] = new Vector3(
-                        Mathf.Lerp(-0.32f, 0.32f, x / (float)(shellColumns - 1)),
-                        Mathf.Lerp(0f, 0.9f, y / (float)(shellRows - 1)),
-                        0.08f);
-                }
-            }
-
-            for (int y = 0; y < shellRows - 1; y++)
-            {
-                for (int x = 0; x < shellColumns - 1; x++)
-                {
-                    int a = y * shellColumns + x;
-                    int b = a + 1;
-                    int c = a + shellColumns;
-                    int d = c + 1;
-                    triangles.Add(a);
-                    triangles.Add(b);
-                    triangles.Add(c);
-                    triangles.Add(b);
-                    triangles.Add(d);
-                    triangles.Add(c);
-                }
-            }
-
-            for (int y = 0; y < laceRows; y++)
-            {
-                float fy = y / (float)(laceRows - 1);
-                for (int x = 0; x < laceColumns; x++)
-                {
-                    int i = laceStart + y * laceColumns + x;
-                    vertices[i] = new Vector3(
-                        x == 0 ? -0.035f : 0.035f,
-                        Mathf.Lerp(0.06f, 0.88f, fy),
-                        0.12f);
-                }
-            }
-
-            for (int y = 0; y < laceRows - 1; y++)
-            {
-                int a = laceStart + y * laceColumns;
-                int b = a + 1;
-                int c = a + laceColumns;
-                int d = c + 1;
-                triangles.Add(a);
-                triangles.Add(b);
-                triangles.Add(c);
-                triangles.Add(b);
-                triangles.Add(d);
-                triangles.Add(c);
-            }
-
-            vertices[unsupportedStart] = new Vector3(0.9f, 0.1f, 0.12f);
-            vertices[unsupportedStart + 1] = new Vector3(0.98f, 0.1f, 0.12f);
-            vertices[unsupportedStart + 2] = new Vector3(0.94f, 0.2f, 0.12f);
-            triangles.Add(unsupportedStart);
-            triangles.Add(unsupportedStart + 1);
-            triangles.Add(unsupportedStart + 2);
-
-            var triangleArray = triangles.ToArray();
-            var normals = new Vector3[groupCount];
-            var groupRep = new int[groupCount];
-            var groupOfVertex = new int[groupCount];
-            var regions = new BodyRegion[groupCount];
-            var referenceNormals = new Vector3[groupCount];
-            for (int i = 0; i < groupCount; i++)
-            {
-                normals[i] = Vector3.forward;
-                groupRep[i] = i;
-                groupOfVertex[i] = i;
-                regions[i] = BodyRegion.Torso;
-                referenceNormals[i] = Vector3.forward;
-            }
-
-            var asset = new MeshSnapshot
-            {
-                localVertices = vertices,
-                worldVertices = vertices,
-                worldNormals = normals,
-                triangles = triangleArray,
-                groupRep = groupRep,
-                groupOfVertex = groupOfVertex,
-                groupAdjacency = BuildIdentityGroupAdjacency(groupCount, triangleArray)
-            };
-            var body = new MeshSnapshot
-            {
-                worldVertices = new[]
-                {
-                    new Vector3(-1.2f, -0.3f, 0f),
-                    new Vector3(1.2f, -0.3f, 0f),
-                    new Vector3(0f, 0.9f, 0f)
-                },
-                worldNormals = new[] { Vector3.forward, Vector3.forward, Vector3.forward },
-                triangles = new[] { 0, 1, 2 }
-            };
-            var bindings = new SurfaceBinding[groupCount];
-            var eligible = new bool[groupCount];
-            var sourceClearance = new float[groupCount];
-            var sourceBodyPoint = new Vector3[groupCount];
-            for (int i = 0; i < groupCount; i++)
-            {
-                var bodyPoint = new Vector3(vertices[i].x, vertices[i].y, 0f);
-                bindings[i] = new SurfaceBinding
-                {
-                    valid = true,
-                    triangle = 0,
-                    bary = BarycentricOnSyntheticBodyTriangle(bodyPoint),
-                    point = bodyPoint,
-                    distance = 0f,
-                    requestedRegion = BodyRegion.Torso,
-                    hitRegion = BodyRegion.Torso,
-                    normalDot = 1f
-                };
-                eligible[i] = i < shellCount;
-                sourceClearance[i] = vertices[i].z;
-                sourceBodyPoint[i] = new Vector3(vertices[i].x, vertices[i].y, 0f);
-            }
-
-            var profile = new ReFitClearanceCorrection.Profile
-            {
-                eligible = eligible,
-                sourceClearance = sourceClearance,
-                sourceBodyPoint = sourceBodyPoint,
-                eligibleGroups = shellCount
-            };
-            var settings = new ReFitSettings
-            {
-                enableClearanceCorrection = true,
-                clearanceTightnessFactor = 0.05f,
-                clearanceMinimumSafetyDistance = 0.002f,
-                clearanceExpansionStart = 0f,
-                clearanceExpansionFull = 0.01f,
-                clearanceMaxOutwardCorrection = 0.12f,
-                clearanceMaxInwardCorrection = 0.18f,
-                clearanceOutwardStrength = 1f,
-                clearanceInwardStrength = 0f,
-                clearanceSmoothingIterations = 0,
-                clearanceSmoothingStrength = 0f,
-                clearanceSurfaceGuardIterations = 0,
-                clearanceSurfaceGuardStrength = 0f,
-                clearanceMaxPrimaryTotalCorrection = 0.06f,
-                clearanceMaxTransferredTotalCorrection = 0.09f,
-                clearanceOpenBoundaryCorrectionScale = 1f,
-                clearanceLowConfidenceCorrectionScale = 1f,
-                clearanceTransferredInwardScale = 1f,
-                upperBodyGarmentHemFollowScale = 1f,
-                clearancePropagateDisconnectedIslands = true,
-                clearanceIslandPropagationStrength = 1f,
-                clearanceIslandPropagationSearchDistance = 0.2f,
-                clearanceMaxIslandPropagationCorrection = 0.08f,
-                clearanceIslandPropagationMinDonorCorrection = 0.0005f,
-                filterByNormal = false,
-                filterByBoneRegion = false
-            };
-            var mutableGroupDeltas = new Vector3[groupCount];
-            var bodyShapeDeltas = new[]
-            {
-                Vector3.forward * 0.04f,
-                Vector3.forward * 0.04f,
-                Vector3.forward * 0.14f
-            };
-            var falloff = new float[groupCount];
-            for (int i = 0; i < falloff.Length; i++)
-                falloff[i] = i < shellCount ? 1f : 0f;
-
-            var context = new ReFitClearanceCorrection.Context
-            {
-                transferredBlendshape = true,
-                assetGroupRegions = regions,
-                targetTriangleRegions = new[] { BodyRegion.Torso },
-                referenceNormals = referenceNormals
-            };
-
-            var stats = ReFitClearanceCorrection.Apply(
-                asset,
-                body,
-                bindings,
-                profile,
-                null,
-                mutableGroupDeltas,
-                bodyShapeDeltas,
-                falloff,
-                settings,
-                context);
-
-            int appliedLace = 0;
-            for (int i = laceStart; i < laceStart + laceCount; i++)
-            {
-                if (mutableGroupDeltas[i].z > 0.006f)
-                    appliedLace++;
-            }
-            var laceArtifacts = MeasureCorrectionArtifacts(vertices, triangleArray, mutableGroupDeltas, laceStart, laceCount);
-            var laceSurface = MeasureSurfaceFollowRelation(
-                vertices,
-                triangleArray,
-                null,
-                mutableGroupDeltas,
-                i => i >= laceStart && i < laceStart + laceCount,
-                i => i >= 0 && i < shellCount);
-
-            float unsupportedMax = 0f;
-            for (int i = unsupportedStart; i < unsupportedStart + unsupportedCount; i++)
-                unsupportedMax = Mathf.Max(unsupportedMax, mutableGroupDeltas[i].magnitude);
-
-            int debugAppliedLace = 0;
-            int debugRejectedUnsupported = 0;
-            var debugGroups = stats.islandPropagationDebug != null ? stats.islandPropagationDebug.groups : null;
-            if (debugGroups != null)
-            {
-                for (int i = 0; i < debugGroups.Length; i++)
-                {
-                    var point = debugGroups[i];
-                    if (point == null)
-                        continue;
-
-                    if (point.groupIndex >= laceStart &&
-                        point.groupIndex < laceStart + laceCount &&
-                        point.status == ReFitIslandPropagationStatus.Applied)
-                    {
-                        debugAppliedLace++;
-                    }
-                    else if (point.groupIndex >= unsupportedStart &&
-                             point.groupIndex < unsupportedStart + unsupportedCount &&
-                             point.status != ReFitIslandPropagationStatus.Applied &&
-                             point.status != ReFitIslandPropagationStatus.None)
-                    {
-                        debugRejectedUnsupported++;
-                    }
-                }
-            }
-
-            Debug.Log(
-                $"[ReFit Tests] Detached support propagation: appliedLace={appliedLace}/{laceCount}, " +
-                $"debugAppliedLace={debugAppliedLace}/{laceCount}, unsupportedMax={unsupportedMax * 1000f:0.###}mm, " +
-                $"laceMin={laceArtifacts.minCorrection * 1000f:0.###}mm, " +
-                $"laceAvg={laceArtifacts.averageCorrection * 1000f:0.###}mm, " +
-                $"laceJump={laceArtifacts.maxCorrectionJump * 1000f:0.###}mm, " +
-                $"laceEdgeRatio={laceArtifacts.maxEdgeRatio:0.###}, " +
-                $"laceSurfaceResidual95={laceSurface.p95SupportResidual * 1000f:0.###}mm, " +
-                $"laceDistanceDrift95={laceSurface.p95DistanceDrift * 1000f:0.###}mm, " +
-                $"stats={stats.Summary("synthetic detached support")}");
-
-            AssertTrue(stats.propagatedIslandGroups >= laceCount,
-                "Detached support propagation did not report the lace component as propagated.");
-            AssertTrue(laceArtifacts.vertices == laceCount,
-                "Detached support artifact metrics did not cover the whole lace component.");
-            AssertGreater(laceArtifacts.edges, 0,
-                "Detached support artifact metrics did not measure any lace edges.");
-            AssertGreater(laceArtifacts.minCorrection, 0.0005f,
-                "Detached support propagation only applied to part of the lace component.");
-            AssertLessOrEqual(laceSurface.p95SupportResidual, 0.006f,
-                "Detached support propagation averaged the component instead of following the nearby shell correction field.");
-            AssertLessOrEqual(laceSurface.p95DistanceDrift, 0.006f,
-                "Detached support propagation changed the lace-to-shell surface distance too much.");
-            AssertLessOrEqual(laceArtifacts.maxCorrectionJump, 0.006f,
-                "Detached support propagation introduced a sharp correction jump inside the lace.");
-            AssertLessOrEqual(laceArtifacts.maxEdgeRatio, 1.12f,
-                "Detached support propagation stretched or collapsed the lace component.");
-            AssertTrue(debugAppliedLace == laceCount,
-                "Detached lace groups were not marked as applied in island propagation debug data.");
-            AssertTrue(debugRejectedUnsupported == unsupportedCount,
-                "Unsupported detached island was not reported as rejected in island propagation debug data.");
-            AssertLessOrEqual(unsupportedMax, 0.0005f,
-                "Disconnected island propagation affected an unsupported far-away island.");
-        }
-
-        private static void ClearanceCorrection_PostPropagationGuardRespectsTransferredTotalCap()
-        {
-            var asset = new MeshSnapshot
-            {
-                worldVertices = new[]
-                {
-                    new Vector3(-0.2f, 0f, 0.08f),
-                    new Vector3(0.2f, 0f, 0.08f),
-                    new Vector3(0f, 0.35f, 0.08f),
-                    new Vector3(-0.16f, 0.05f, 0.24f),
-                    new Vector3(0.16f, 0.05f, 0.24f),
-                    new Vector3(0f, 0.3f, 0.24f)
-                },
-                worldNormals = new[]
-                {
-                    Vector3.forward, Vector3.forward, Vector3.forward,
-                    Vector3.forward, Vector3.forward, Vector3.forward
-                },
-                triangles = new[]
-                {
-                    0, 1, 2,
-                    3, 4, 5
-                },
-                groupRep = new[] { 0, 1, 2, 3, 4, 5 },
-                groupOfVertex = new[] { 0, 1, 2, 3, 4, 5 },
-                groupAdjacency = new[]
-                {
-                    new List<int> { 1, 2 },
-                    new List<int> { 0, 2 },
-                    new List<int> { 0, 1 },
-                    new List<int> { 4, 5 },
-                    new List<int> { 3, 5 },
-                    new List<int> { 3, 4 }
-                }
-            };
-            var body = new MeshSnapshot
-            {
-                worldVertices = new[]
-                {
-                    new Vector3(-0.5f, -0.2f, 0f),
-                    new Vector3(0.5f, -0.2f, 0f),
-                    new Vector3(0f, 0.6f, 0f)
-                },
-                worldNormals = new[] { Vector3.forward, Vector3.forward, Vector3.forward },
-                triangles = new[] { 0, 1, 2 }
-            };
-            var bindings = new SurfaceBinding[6];
-            for (int i = 0; i < bindings.Length; i++)
-            {
-                bindings[i] = new SurfaceBinding
-                {
-                    valid = true,
-                    triangle = 0,
-                    bary = new Vector3(0.33f, 0.33f, 0.34f),
-                    point = Vector3.zero,
-                    distance = 0f,
-                    requestedRegion = BodyRegion.Torso,
-                    hitRegion = BodyRegion.Torso,
-                    normalDot = 1f
-                };
-            }
-
-            var profile = new ReFitClearanceCorrection.Profile
-            {
-                eligible = new[] { true, true, true, true, true, true },
-                sourceClearance = new[] { 0.02f, 0.02f, 0.02f, 0.02f, 0.02f, 0.02f },
-                sourceBodyPoint = new[] { Vector3.zero, Vector3.zero, Vector3.zero, Vector3.zero, Vector3.zero, Vector3.zero },
-                eligibleGroups = 6
-            };
-            var settings = new ReFitSettings
-            {
-                enableClearanceCorrection = true,
-                clearanceTightnessFactor = 0.05f,
-                clearanceMinimumSafetyDistance = 0.002f,
-                clearanceExpansionStart = 0f,
-                clearanceExpansionFull = 0.01f,
-                clearanceMaxOutwardCorrection = 0.12f,
-                clearanceMaxInwardCorrection = 0.18f,
-                clearanceInwardStrength = 0.82f,
-                clearanceSmoothingIterations = 0,
-                clearanceSmoothingStrength = 0f,
-                clearanceSurfaceGuardIterations = 6,
-                clearanceSurfaceGuardStrength = 1f,
-                clearanceMaxSurfaceGuardCorrection = 0.08f,
-                clearanceSurfaceGuardTriggerDistance = 0.00025f,
-                clearanceSurfaceGuardEdgeSamples = 3,
-                clearanceMaxTransferredTotalCorrection = 0.045f,
-                clearancePropagateDisconnectedIslands = true,
-                clearanceIslandPropagationStrength = 1f,
-                clearanceIslandPropagationSearchDistance = 0.3f,
-                clearanceMaxIslandPropagationCorrection = 0.045f,
-                clearanceIslandPropagationMinDonorCorrection = 0.0005f,
-                filterByNormal = false,
-                filterByBoneRegion = false
-            };
-            var mutableGroupDeltas = new Vector3[6];
-            var bodyShapeDeltas = new[] { Vector3.forward * 0.18f, Vector3.forward * 0.18f, Vector3.forward * 0.18f };
-            var falloff = new[] { 1f, 1f, 1f, 0f, 0f, 0f };
-            var context = new ReFitClearanceCorrection.Context
-            {
-                // The final measure is what this case checks: a diagnostic taken on request.
-                measureFinalPenetration = true,
-                transferredBlendshape = true,
-                assetGroupRegions = new[] { BodyRegion.Torso, BodyRegion.Torso, BodyRegion.Torso, BodyRegion.Torso, BodyRegion.Torso, BodyRegion.Torso },
-                targetTriangleRegions = new[] { BodyRegion.Torso },
-                referenceNormals = new[] { Vector3.forward, Vector3.forward, Vector3.forward, Vector3.forward, Vector3.forward, Vector3.forward }
-            };
-
-            var stats = ReFitClearanceCorrection.Apply(
-                asset,
-                body,
-                bindings,
-                profile,
-                null,
-                mutableGroupDeltas,
-                bodyShapeDeltas,
-                falloff,
-                settings,
-                context);
-
-            float maxCorrection = 0f;
-            for (int i = 0; i < mutableGroupDeltas.Length; i++)
-                maxCorrection = Mathf.Max(maxCorrection, mutableGroupDeltas[i].magnitude);
-
-            float expectedFinalPenetration = 0f;
-            for (int i = 0; i < 3; i++)
-                expectedFinalPenetration = Mathf.Max(
-                    expectedFinalPenetration,
-                    0.18f - (asset.worldVertices[i].z + mutableGroupDeltas[i].z));
-
-            Debug.Log(
-                $"[ReFit Tests] Post-propagation cap: maxCorrection={maxCorrection * 1000f:0.###}mm, " +
-                $"expectedFinalPenetration={expectedFinalPenetration * 1000f:0.###}mm, " +
-                $"stats={stats.Summary("synthetic transferred")}");
-
-            AssertTrue(stats.propagatedIslandGroups > 0,
-                "Synthetic cap regression did not trigger disconnected island propagation.");
-            AssertLessOrEqual(maxCorrection, settings.clearanceMaxTransferredTotalCorrection + 0.0005f,
-                "Post-propagation safety/surface guard exceeded the transferred correction cap.");
-            AssertTrue(stats.finalPenetrationMeasured, "The final penetration was asked for and not measured.");
-            AssertGreater(stats.maxPenetrationAfter, 0.04f,
-                "Final maxPenetrationAfter did not reflect the penetration left by the transferred correction cap.");
-            AssertLessOrEqual(Mathf.Abs(stats.maxPenetrationAfter - expectedFinalPenetration), 0.002f,
-                "Final maxPenetrationAfter does not match the capped output mesh.");
         }
 
         private static void BlendshapeOnly_TargetSpaceAccessory_TransfersMuscle_PreservesRootBone()
@@ -1804,7 +1022,7 @@ namespace Orbiters.ReFit.Editor.Tests
             }
         }
 
-        private static void BlendshapeOnly_TargetNestedAccessory_MatchesEquivalentSourceTightness()
+        private static void BlendshapeOnly_TargetNestedAccessory_MatchesEquivalentSource()
         {
             using (var fixture = ReFitTestFixture.Create())
             using (var equivalentSource = SkinnedSample.CreateAvatar(
@@ -1820,7 +1038,6 @@ namespace Orbiters.ReFit.Editor.Tests
                 fixture.targetSpaceAccessory.root.transform.SetParent(fixture.target.root.transform, true);
 
                 var noSourceRequest = BuildBlendshapeOnlyRequest(fixture, fixture.targetSpaceAccessory.renderer);
-                ApplyHighTightnessSettings(noSourceRequest.settings);
 
                 var equivalentSourceRequest = new ReFitRequest
                 {
@@ -1833,7 +1050,6 @@ namespace Orbiters.ReFit.Editor.Tests
                     targetBlendshape = BodyShapeName,
                     settings = CreateDeterministicSettings(false)
                 };
-                ApplyHighTightnessSettings(equivalentSourceRequest.settings);
 
                 var noSource = new ReFitEngine().Run(noSourceRequest);
                 var withEquivalentSource = new ReFitEngine().Run(equivalentSourceRequest);
@@ -1847,14 +1063,6 @@ namespace Orbiters.ReFit.Editor.Tests
                         "No-source target-nested clothing was not staged as target-space clothing.");
                     AssertReportContains(withEquivalentSource.report, "asset-target-space",
                         "Equivalent-source target-nested clothing was not staged as target-space clothing.");
-                    AssertTrue(noSource.debugSecondaryRawLocalDeltas != null &&
-                               noSource.debugSecondaryRawLocalDeltas.Length == 1 &&
-                               noSource.debugSecondaryRawLocalDeltas[0] != null,
-                        "No-source target-nested computation did not expose raw transferred deltas.");
-                    AssertTrue(withEquivalentSource.debugSecondaryRawLocalDeltas != null &&
-                               withEquivalentSource.debugSecondaryRawLocalDeltas.Length == 1 &&
-                               withEquivalentSource.debugSecondaryRawLocalDeltas[0] != null,
-                        "Equivalent-source computation did not expose raw transferred deltas.");
 
                     var noSourceSecondary = GetBlendShapeDeltas(noSource.mesh, SingleSecondaryShape(noSource));
                     var sourceSecondary = GetBlendShapeDeltas(withEquivalentSource.mesh, SingleSecondaryShape(withEquivalentSource));
@@ -1863,29 +1071,15 @@ namespace Orbiters.ReFit.Editor.Tests
                         : SumDeltas(sourceSecondary, GetBlendShapeDeltas(withEquivalentSource.mesh, withEquivalentSource.primaryShapeName));
 
                     var finalDifference = MeasureDeltaDifference(noSource.mesh, noSourceSecondary, sourceFinal, v => true);
-                    float noSourceTorsoCorrection = AverageCorrectionMagnitude(
-                        noSource.mesh,
-                        noSource.debugSecondaryRawLocalDeltas[0],
-                        noSourceSecondary,
-                        v => Mathf.Abs(v.x) <= 0.55f && v.y >= 0.55f && v.y <= 1.35f);
-                    float sourceTorsoCorrection = AverageCorrectionMagnitude(
-                        withEquivalentSource.mesh,
-                        withEquivalentSource.debugSecondaryRawLocalDeltas[0],
-                        sourceSecondary,
-                        v => Mathf.Abs(v.x) <= 0.55f && v.y >= 0.55f && v.y <= 1.35f);
                     float sourcePrimaryDrift = string.IsNullOrEmpty(withEquivalentSource.primaryShapeName)
                         ? 0f
                         : MaxBlendShapeMagnitude(withEquivalentSource.mesh, withEquivalentSource.primaryShapeName);
 
                     Debug.Log(
-                        $"[ReFit Tests] No-source target-nested tightness parity: " +
+                        $"[ReFit Tests] No-source target-nested parity: " +
                         $"diff={finalDifference}, " +
-                        $"noSourceCorrection={noSourceTorsoCorrection * 1000f:0.###}mm, " +
-                        $"sourceCorrection={sourceTorsoCorrection * 1000f:0.###}mm, " +
                         $"sourcePrimary={sourcePrimaryDrift * 1000f:0.###}mm");
 
-                    AssertGreater(noSourceTorsoCorrection, 0.001f,
-                        "No-source target-nested blendshape did not keep a measurable tightness correction.");
                     AssertLessOrEqual(finalDifference.p95, 0.004f,
                         "No-source target-nested final shape drifted from the equivalent-source final shape.");
                     AssertLessOrEqual(finalDifference.max, 0.012f,
@@ -1909,7 +1103,6 @@ namespace Orbiters.ReFit.Editor.Tests
             using (var fixture = RealHoodieArtifactFixture.Create())
             {
                 var sourceRequest = BuildRealHoodieSourceRequest(fixture);
-                ApplyHighTightnessSettings(sourceRequest.settings);
 
                 ReFitComputation source = null;
                 ReFitComputation noSource = null;
@@ -1929,7 +1122,6 @@ namespace Orbiters.ReFit.Editor.Tests
                     SetSecondaryBlendShapeWeights(fittedRenderer, source.secondaryShapeNames, 0f);
 
                     var noSourceRequest = BuildRealHoodieNoSourceRequest(fixture, fittedRenderer);
-                    ApplyHighTightnessSettings(noSourceRequest.settings);
                     noSource = new ReFitEngine().Run(noSourceRequest);
                     AssertComputationSucceeded(noSource);
                     AssertTrue(noSource.secondaryShapeNames != null && noSource.secondaryShapeNames.Length == 1,
@@ -1938,8 +1130,6 @@ namespace Orbiters.ReFit.Editor.Tests
                     var sourcePrimary = GetBlendShapeDeltas(source.mesh, source.primaryShapeName);
                     var sourceSecondary = GetBlendShapeDeltas(source.mesh, SingleSecondaryShape(source));
                     var noSourceSecondary = GetBlendShapeDeltas(noSource.mesh, SingleSecondaryShape(noSource));
-                    var sourceRaw = source.debugSecondaryRawLocalDeltas[0];
-                    var noSourceRaw = noSource.debugSecondaryRawLocalDeltas[0];
                     var noSourceBase = OptionalBlendShapeDeltas(noSource.mesh, source.primaryShapeName);
                     var allMask = BuildAllVertexMask(noSource.mesh);
                     var mainShellMask = BuildLargestComponentMask(noSource.mesh, out var components);
@@ -1951,13 +1141,6 @@ namespace Orbiters.ReFit.Editor.Tests
                         noSourceBase,
                         allMask);
                     var projectionDifference = MeasureProjectionDebugDifference(source.projectionDebug, noSource.projectionDebug);
-                    var wholeRawDifference = MeasureDeltaDifference(noSource.mesh, noSourceRaw, sourceRaw, allMask);
-                    var wholeRawPositionDifference = MeasureShapePositionDifference(
-                        source.mesh,
-                        SumDeltas(sourcePrimary, sourceRaw),
-                        noSource.mesh,
-                        SumDeltas(noSourceBase, noSourceRaw),
-                        allMask);
                     var wholeSourceArtifacts = MeasureShapeArtifacts(source.mesh, sourcePrimary, sourceSecondary, allMask);
                     var wholeNoSourceArtifacts = MeasureShapeArtifacts(noSource.mesh, noSourceBase, noSourceSecondary, allMask);
                     var wholeDifference = MeasureDeltaDifference(noSource.mesh, noSourceSecondary, sourceSecondary, allMask);
@@ -1967,13 +1150,6 @@ namespace Orbiters.ReFit.Editor.Tests
                         noSource.mesh,
                         SumDeltas(noSourceBase, noSourceSecondary),
                         allMask);
-                    var mainShellRawDifference = MeasureDeltaDifference(noSource.mesh, noSourceRaw, sourceRaw, mainShellMask);
-                    var mainShellRawPositionDifference = MeasureShapePositionDifference(
-                        source.mesh,
-                        SumDeltas(sourcePrimary, sourceRaw),
-                        noSource.mesh,
-                        SumDeltas(noSourceBase, noSourceRaw),
-                        mainShellMask);
                     var mainShellSourceArtifacts = MeasureShapeArtifacts(source.mesh, sourcePrimary, sourceSecondary, mainShellMask);
                     var mainShellNoSourceArtifacts = MeasureShapeArtifacts(noSource.mesh, noSourceBase, noSourceSecondary, mainShellMask);
                     var mainShellDifference = MeasureDeltaDifference(noSource.mesh, noSourceSecondary, sourceSecondary, mainShellMask);
@@ -1988,12 +1164,8 @@ namespace Orbiters.ReFit.Editor.Tests
                         $"components={components}, " +
                         $"primaryPositionNoSourceVsSource={primaryPositionDifference}, " +
                         $"projectionNoSourceVsSource={projectionDifference}, " +
-                        $"wholeRawNoSourceVsSource={wholeRawDifference}, " +
-                        $"wholeRawPositionNoSourceVsSource={wholeRawPositionDifference}, " +
                         $"wholeSourceArtifacts={wholeSourceArtifacts}, wholeNoSourceArtifacts={wholeNoSourceArtifacts}, " +
                         $"wholeNoSourceVsSource={wholeDifference}, wholePositionNoSourceVsSource={wholePositionDifference}, " +
-                        $"mainShellRawNoSourceVsSource={mainShellRawDifference}, " +
-                        $"mainShellRawPositionNoSourceVsSource={mainShellRawPositionDifference}, " +
                         $"mainShellSourceArtifacts={mainShellSourceArtifacts}, mainShellNoSourceArtifacts={mainShellNoSourceArtifacts}, " +
                         $"mainShellNoSourceVsSource={mainShellDifference}, mainShellPositionNoSourceVsSource={mainShellPositionDifference}";
                     Debug.Log($"[ReFit Tests] Real hoodie source/no-source whole-hoodie artifact metrics: {summary}");
@@ -2032,7 +1204,6 @@ namespace Orbiters.ReFit.Editor.Tests
             using (var fixture = RealHoodieArtifactFixture.Create())
             {
                 var request = BuildRealHoodieNoSourceRequest(fixture, fixture.hoodie);
-                ApplyHighTightnessSettings(request.settings);
 
                 var report = new ReFitReport();
                 var beforePose = CaptureBonePose(fixture.targetBody);
@@ -2078,7 +1249,6 @@ namespace Orbiters.ReFit.Editor.Tests
                     "The real Hoodie prefab test object has no VRCFury Armature Link component to validate.");
 
                 var request = BuildRealHoodieSourceRequest(fixture);
-                ApplyHighTightnessSettings(request.settings);
 
                 var comp = new ReFitEngine().Run(request);
                 try
@@ -2156,7 +1326,6 @@ namespace Orbiters.ReFit.Editor.Tests
                     "The real Hoodie prefab test object has no VRCFury Armature Link component to validate.");
 
                 var request = BuildRealHoodieSourceRequest(fixture);
-                ApplyHighTightnessSettings(request.settings);
 
                 ReFitComputation comp = null;
                 GameObject buildClone = null;
@@ -3315,16 +2484,6 @@ namespace Orbiters.ReFit.Editor.Tests
             };
         }
 
-        // The clearance, hem and detached-island passes the cloth fit replaces between two bodies: they still fit shapes-only and
-        // placed-by-hand refits, so their own tests keep running them.
-        private static ReFitRequest BuildLegacyMeshAndBlendshapeRequest(
-            ReFitTestFixture fixture, SkinnedMeshRenderer accessory, bool replaceArmature)
-        {
-            var request = BuildMeshAndBlendshapeRequest(fixture, accessory, replaceArmature);
-            request.settings.clothFit = false;
-            return request;
-        }
-
         private static ReFitRequest BuildBlendshapeOnlyRequest(ReFitTestFixture fixture, SkinnedMeshRenderer accessory)
         {
             return new ReFitRequest
@@ -3381,8 +2540,6 @@ namespace Orbiters.ReFit.Editor.Tests
             {
                 maxProjectionDistance = 0.3f,
                 falloffStartDistance = 0.08f,
-                primarySmoothingIterations = 0,
-                primarySmoothingStrength = 0f,
                 transferredBlendshapeSmoothingIterations = 0,
                 transferredBlendshapeSmoothingStrength = 0f,
                 filterByNormal = false,
@@ -3392,41 +2549,10 @@ namespace Orbiters.ReFit.Editor.Tests
                 keepExtraBoneVertices = true,
                 blendshapeName = "refit",
                 prefixTransferredShapes = false,
-                offsetMode = OffsetMode.Translate,
                 recalculateNormalDeltas = false,
                 savePrefab = false,
                 proportionWarningThreshold = 1f
             };
-        }
-
-        private static void ApplyHighTightnessSettings(ReFitSettings settings)
-        {
-            settings.enableClearanceCorrection = true;
-            settings.clearanceTightnessFactor = 0.08f;
-            settings.clearanceMinimumSafetyDistance = 0.002f;
-            settings.clearanceMaxOutwardCorrection = 0.12f;
-            settings.clearanceMaxSurfaceGuardCorrection = 0.08f;
-            settings.clearanceSurfaceGuardTriggerDistance = 0.00025f;
-            settings.clearanceMaxInwardCorrection = 0.18f;
-            settings.clearanceInwardStrength = 0.82f;
-            settings.clearanceExpansionStart = 0.002f;
-            settings.clearanceExpansionFull = 0.025f;
-            settings.clearanceSmoothingIterations = 1;
-            settings.clearanceSmoothingStrength = 0.35f;
-            settings.clearanceSurfaceGuardIterations = 6;
-            settings.clearanceSurfaceGuardStrength = 1f;
-            settings.clearanceSurfaceGuardEdgeSamples = 3;
-            settings.clearanceMaxPrimaryTotalCorrection = 0.06f;
-            settings.clearanceMaxTransferredTotalCorrection = 0.045f;
-            settings.clearanceTransferredInwardScale = 0.92f;
-            settings.clearanceOpenBoundaryCorrectionScale = 0.06f;
-            settings.clearanceLowConfidenceCorrectionScale = 0.28f;
-            settings.upperBodyGarmentHemFollowScale = 0.18f;
-            settings.clearancePropagateDisconnectedIslands = true;
-            settings.clearanceIslandPropagationStrength = 0.85f;
-            settings.clearanceIslandPropagationSearchDistance = 0.12f;
-            settings.clearanceMaxIslandPropagationCorrection = 0.045f;
-            settings.clearanceIslandPropagationMinDonorCorrection = 0.001f;
         }
 
         private static void AssertFixtureActuallyDiffers(ReFitTestFixture fixture)
@@ -3496,19 +2622,6 @@ namespace Orbiters.ReFit.Editor.Tests
             float max = 0f;
             for (int i = 0; i < deltas.Length; i++)
                 max = Mathf.Max(max, deltas[i].magnitude);
-            return max;
-        }
-
-        private static float MaxBlendShapeDifference(Mesh a, string shapeA, Mesh b, string shapeB)
-        {
-            var deltasA = GetBlendShapeDeltas(a, shapeA);
-            var deltasB = GetBlendShapeDeltas(b, shapeB);
-            AssertTrue(deltasA.Length == deltasB.Length,
-                $"Cannot compare blendshapes with different vertex counts: {deltasA.Length} vs {deltasB.Length}.");
-
-            float max = 0f;
-            for (int i = 0; i < deltasA.Length; i++)
-                max = Mathf.Max(max, (deltasA[i] - deltasB[i]).magnitude);
             return max;
         }
 
@@ -3925,121 +3038,6 @@ namespace Orbiters.ReFit.Editor.Tests
             renderer.localBounds = mesh.bounds;
         }
 
-        private static void AddDetachedChestIsland(Mesh mesh, SkinnedMeshRenderer renderer)
-        {
-            AssertTrue(mesh != null, "Cannot add a detached island to a null mesh.");
-            AssertTrue(renderer != null, "Cannot add a detached island without its renderer.");
-            AssertTrue(mesh.blendShapeCount == 0,
-                "The detached-island fixture should be built before blendshapes are added.");
-
-            var oldVertices = mesh.vertices;
-            var oldNormals = mesh.normals;
-            var oldUv = mesh.uv;
-            var oldWeights = mesh.boneWeights;
-            var oldTriangles = mesh.triangles;
-            int start = oldVertices.Length;
-            const int laceColumns = 2;
-            const int laceRows = 16;
-            const int laceVertexCount = laceColumns * laceRows;
-            const int laceTriangleIndexCount = (laceRows - 1) * 6;
-
-            var vertices = new Vector3[start + laceVertexCount];
-            var normals = new Vector3[vertices.Length];
-            var uv = new Vector2[vertices.Length];
-            var weights = new BoneWeight[vertices.Length];
-            Array.Copy(oldVertices, vertices, oldVertices.Length);
-            Array.Copy(oldWeights, weights, oldWeights.Length);
-            if (oldNormals != null && oldNormals.Length == oldVertices.Length)
-                Array.Copy(oldNormals, normals, oldNormals.Length);
-            else
-                for (int i = 0; i < start; i++)
-                    normals[i] = Vector3.forward;
-
-            if (oldUv != null && oldUv.Length == oldVertices.Length)
-                Array.Copy(oldUv, uv, oldUv.Length);
-
-            for (int y = 0; y < laceRows; y++)
-            {
-                float fy = y / (float)(laceRows - 1);
-                for (int x = 0; x < laceColumns; x++)
-                {
-                    int i = start + y * laceColumns + x;
-                    vertices[i] = new Vector3(
-                        x == 0 ? -0.035f : 0.035f,
-                        Mathf.Lerp(0.92f, 1.3f, fy),
-                        0.105f);
-                }
-            }
-
-            for (int i = start; i < vertices.Length; i++)
-            {
-                normals[i] = Vector3.forward;
-                int local = i - start;
-                int x = local % laceColumns;
-                int y = local / laceColumns;
-                uv[i] = new Vector2(x, y / (float)(laceRows - 1));
-                weights[i] = SourceAccessoryWeight(vertices[i]);
-            }
-
-            var triangles = new int[oldTriangles.Length + laceTriangleIndexCount];
-            Array.Copy(oldTriangles, triangles, oldTriangles.Length);
-            int t = oldTriangles.Length;
-            for (int y = 0; y < laceRows - 1; y++)
-            {
-                int a = start + y * laceColumns;
-                int b = a + 1;
-                int c = a + laceColumns;
-                int d = c + 1;
-                triangles[t++] = a;
-                triangles[t++] = b;
-                triangles[t++] = c;
-                triangles[t++] = b;
-                triangles[t++] = d;
-                triangles[t++] = c;
-            }
-
-            mesh.Clear();
-            mesh.vertices = vertices;
-            mesh.normals = normals;
-            mesh.uv = uv;
-            mesh.triangles = triangles;
-            mesh.boneWeights = weights;
-            mesh.bindposes = BuildBindposes(renderer.transform, renderer.bones);
-            mesh.RecalculateBounds();
-            renderer.localBounds = mesh.bounds;
-        }
-
-        private static List<int>[] BuildIdentityGroupAdjacency(int groupCount, int[] triangles)
-        {
-            var sets = new HashSet<int>[groupCount];
-            for (int i = 0; i < sets.Length; i++)
-                sets[i] = new HashSet<int>();
-
-            if (triangles != null)
-            {
-                for (int t = 0; t + 2 < triangles.Length; t += 3)
-                {
-                    AddGroupEdge(sets, triangles[t], triangles[t + 1]);
-                    AddGroupEdge(sets, triangles[t + 1], triangles[t + 2]);
-                    AddGroupEdge(sets, triangles[t + 2], triangles[t]);
-                }
-            }
-
-            var adjacency = new List<int>[groupCount];
-            for (int i = 0; i < adjacency.Length; i++)
-                adjacency[i] = new List<int>(sets[i]);
-            return adjacency;
-        }
-
-        private static void AddGroupEdge(HashSet<int>[] sets, int a, int b)
-        {
-            if (sets == null || a < 0 || b < 0 || a == b || a >= sets.Length || b >= sets.Length)
-                return;
-
-            sets[a].Add(b);
-            sets[b].Add(a);
-        }
-
         private static float AverageLocalDeltaZ(Mesh mesh, Vector3[] deltas, Func<Vector3, bool> contains)
         {
             var vertices = mesh.vertices;
@@ -4071,77 +3069,6 @@ namespace Orbiters.ReFit.Editor.Tests
             }
 
             AssertTrue(count > 0, "No vertices matched the requested delta magnitude region.");
-            return max;
-        }
-
-        private static float MaxBoundaryCorrectionMagnitude(Mesh mesh, Vector3[] raw, Vector3[] corrected)
-        {
-            AssertTrue(mesh != null, "Cannot measure boundary correction on a null mesh.");
-            AssertTrue(raw != null && corrected != null && raw.Length == mesh.vertexCount && corrected.Length == mesh.vertexCount,
-                "Boundary correction arrays must match the mesh vertex count.");
-
-            var boundary = BuildBoundaryVertexMask(mesh);
-            float max = 0f;
-            int count = 0;
-            for (int i = 0; i < mesh.vertexCount; i++)
-            {
-                if (!boundary[i])
-                    continue;
-                count++;
-                max = Mathf.Max(max, (corrected[i] - raw[i]).magnitude);
-            }
-
-            AssertTrue(count > 0, "No boundary vertices were found for the boundary correction check.");
-            return max;
-        }
-
-        private static float AverageCorrectionMagnitude(
-            Mesh mesh,
-            Vector3[] raw,
-            Vector3[] corrected,
-            Func<Vector3, bool> contains)
-        {
-            AssertTrue(mesh != null, "Cannot measure correction on a null mesh.");
-            AssertTrue(raw != null && corrected != null && raw.Length == mesh.vertexCount && corrected.Length == mesh.vertexCount,
-                "Correction arrays must match the mesh vertex count.");
-
-            var vertices = mesh.vertices;
-            double total = 0d;
-            int count = 0;
-            for (int i = 0; i < vertices.Length; i++)
-            {
-                if (!contains(vertices[i]))
-                    continue;
-                total += (corrected[i] - raw[i]).magnitude;
-                count++;
-            }
-
-            AssertTrue(count > 0, "No vertices matched the requested correction region.");
-            return (float)(total / count);
-        }
-
-        private static float MaxCorrectionMagnitude(
-            Mesh mesh,
-            Vector3[] raw,
-            Vector3[] corrected,
-            Func<Vector3, bool> contains)
-        {
-            AssertTrue(mesh != null, "Cannot measure correction on a null mesh.");
-            AssertTrue(raw != null && corrected != null && raw.Length == mesh.vertexCount && corrected.Length == mesh.vertexCount,
-                "Correction arrays must match the mesh vertex count.");
-
-            var vertices = mesh.vertices;
-            float max = 0f;
-            int count = 0;
-            for (int i = 0; i < vertices.Length; i++)
-            {
-                if (!contains(vertices[i]))
-                    continue;
-                count++;
-                max = Mathf.Max(max, (corrected[i] - raw[i]).magnitude);
-            }
-
-            AssertTrue(count > 0, "No vertices matched the requested max correction region.");
             return max;
         }
 
@@ -4555,15 +3482,6 @@ namespace Orbiters.ReFit.Editor.Tests
             return metrics;
         }
 
-        private static Vector3 BarycentricOnSyntheticBodyTriangle(Vector3 point)
-        {
-            var a = new Vector3(-1.2f, -0.3f, 0f);
-            var b = new Vector3(1.2f, -0.3f, 0f);
-            var c = new Vector3(0f, 0.9f, 0f);
-            ClosestPointOnTriangle(point, a, b, c, out var bary);
-            return bary;
-        }
-
         private static Vector3 ClosestPointOnTriangle(
             Vector3 p,
             Vector3 a,
@@ -4728,46 +3646,6 @@ namespace Orbiters.ReFit.Editor.Tests
             return ((ulong)lo << 32) | hi;
         }
 
-        private static bool[] BuildBoundaryVertexMask(Mesh mesh)
-        {
-            var triangles = mesh.triangles;
-            var counts = new Dictionary<ulong, int>();
-            for (int t = 0; t + 2 < triangles.Length; t += 3)
-            {
-                AddBoundaryEdge(counts, triangles[t], triangles[t + 1]);
-                AddBoundaryEdge(counts, triangles[t + 1], triangles[t + 2]);
-                AddBoundaryEdge(counts, triangles[t + 2], triangles[t]);
-            }
-
-            var boundary = new bool[mesh.vertexCount];
-            foreach (var entry in counts)
-            {
-                if (entry.Value != 1)
-                    continue;
-                int a = (int)(entry.Key >> 32);
-                int b = (int)(entry.Key & 0xffffffff);
-                if (a >= 0 && a < boundary.Length) boundary[a] = true;
-                if (b >= 0 && b < boundary.Length) boundary[b] = true;
-            }
-            return boundary;
-        }
-
-        private static void AddBoundaryEdge(Dictionary<ulong, int> counts, int a, int b)
-        {
-            if (a < 0 || b < 0 || a == b)
-                return;
-            if (a > b)
-            {
-                int tmp = a;
-                a = b;
-                b = tmp;
-            }
-
-            ulong key = ((ulong)(uint)a << 32) | (uint)b;
-            counts.TryGetValue(key, out int count);
-            counts[key] = count + 1;
-        }
-
         private static float MaxAbsLocalDeltaComponent(
             Mesh mesh,
             Vector3[] deltas,
@@ -4801,11 +3679,7 @@ namespace Orbiters.ReFit.Editor.Tests
             return world;
         }
 
-        private static ClearanceMetrics MeasureTransferredClearance(
-            ReFitTestFixture fixture,
-            ReFitComputation comp,
-            ReFitSettings settings,
-            Func<Vector3, bool> contains)
+        private static ClearanceMetrics MeasureTransferredClearance(ReFitTestFixture fixture, ReFitComputation comp)
         {
             var shapeName = SingleSecondaryShape(comp);
             var assetShapeDeltas = GetBlendShapeDeltas(comp.mesh, shapeName);
@@ -4824,16 +3698,11 @@ namespace Orbiters.ReFit.Editor.Tests
             var metrics = new ClearanceMetrics
             {
                 minSourceClearance = float.MaxValue,
-                minDesiredClearance = float.MaxValue,
                 minShapedClearance = float.MaxValue
             };
-            double shapedTotal = 0d;
 
             for (int i = 0; i < assetBasis.worldVertices.Length; i++)
             {
-                if (contains != null && !contains(assetBasis.localVertices[i]))
-                    continue;
-
                 var hit = targetBvh.ClosestPoint(assetBasis.worldVertices[i], 0.4f);
                 if (!hit.Found) continue;
 
@@ -4850,44 +3719,15 @@ namespace Orbiters.ReFit.Editor.Tests
                                        primaryDelta +
                                        assetBasis.skinMatrices[i].MultiplyVector(assetShapeDeltas[i]);
                 float shapedClearance = Vector3.Dot(shapedAssetPoint - shapedBodyPoint, normal);
-                float expansion = Mathf.Max(0f, Vector3.Dot(bodyDelta, normal));
-                float desiredClearance = AdaptiveDesiredClearance(sourceClearance, expansion, settings);
 
                 metrics.tested++;
                 metrics.minSourceClearance = Mathf.Min(metrics.minSourceClearance, sourceClearance);
-                metrics.minDesiredClearance = Mathf.Min(metrics.minDesiredClearance, desiredClearance);
                 metrics.minShapedClearance = Mathf.Min(metrics.minShapedClearance, shapedClearance);
                 metrics.maxClearanceLoss = Mathf.Max(metrics.maxClearanceLoss, sourceClearance - shapedClearance);
-                metrics.maxBelowDesired = Mathf.Max(metrics.maxBelowDesired, desiredClearance - shapedClearance);
-                metrics.averageExpansion += expansion;
-                shapedTotal += shapedClearance;
                 if (shapedClearance <= 0f) metrics.signFlips++;
             }
 
-            if (metrics.tested > 0)
-            {
-                metrics.averageShapedClearance = (float)(shapedTotal / metrics.tested);
-                metrics.averageExpansion /= metrics.tested;
-            }
             return metrics;
-        }
-
-        private static float AdaptiveDesiredClearance(float sourceClearance, float expansion, ReFitSettings settings)
-        {
-            settings = settings ?? new ReFitSettings();
-            float safe = Mathf.Max(0f, settings.clearanceMinimumSafetyDistance);
-            float source = Mathf.Max(sourceClearance, safe);
-            float tight = Mathf.Max(safe, source * Mathf.Clamp01(settings.clearanceTightnessFactor));
-            float t = Smooth01(settings.clearanceExpansionStart, settings.clearanceExpansionFull, expansion);
-            return Mathf.Lerp(source, tight, t);
-        }
-
-        private static float Smooth01(float start, float end, float value)
-        {
-            if (Mathf.Abs(end - start) <= 1e-6f)
-                return value >= end ? 1f : 0f;
-            float t = Mathf.Clamp01((value - start) / (end - start));
-            return t * t * (3f - 2f * t);
         }
 
         private static Vector3 SampleWorldShapeDelta(MeshSnapshot snapshot, Vector3[] worldDeltas, int triangle, Vector3 bary)
@@ -5944,12 +4784,8 @@ namespace Orbiters.ReFit.Editor.Tests
             public int tested;
             public int signFlips;
             public float minSourceClearance;
-            public float minDesiredClearance;
             public float minShapedClearance;
-            public float maxBelowDesired;
             public float maxClearanceLoss;
-            public float averageShapedClearance;
-            public float averageExpansion;
         }
 
         private struct ShapeMagnitudeMetrics

@@ -35,9 +35,6 @@ namespace Orbiters.ReFit.Editor
         private static readonly Color PreservedColor = new Color(0.45f, 0.45f, 1f, 0.8f);
         private static readonly Color FallbackColor = new Color(1f, 0.2f, 0.2f, 0.9f);
         private static readonly Color UnknownColor = new Color(0.85f, 0.85f, 0.85f, 0.6f);
-        private static readonly Color IslandAppliedColor = new Color(0.25f, 1f, 0.3f, 0.95f);
-        private static readonly Color IslandCandidateColor = new Color(0.95f, 0.75f, 0.18f, 0.9f);
-        private static readonly Color IslandRejectedColor = new Color(1f, 0.18f, 0.12f, 0.92f);
 
         private static readonly List<ProjectionSnapshot> ProjectionSnapshots = new List<ProjectionSnapshot>();
         private static readonly List<WeldedSnapshot> WeldedSnapshots = new List<WeldedSnapshot>();
@@ -551,24 +548,6 @@ namespace Orbiters.ReFit.Editor
 
         private static Color WeldedGroupColor(ReFitWeldedGroupDebugPoint group)
         {
-            if (group != null)
-            {
-                switch (group.islandPropagationStatus)
-                {
-                    case ReFitIslandPropagationStatus.Applied:
-                        return IslandAppliedColor;
-                    case ReFitIslandPropagationStatus.Candidate:
-                        return IslandCandidateColor;
-                    case ReFitIslandPropagationStatus.RejectedNoSupport:
-                    case ReFitIslandPropagationStatus.RejectedUnstableSupport:
-                    case ReFitIslandPropagationStatus.RejectedWeakDonor:
-                    case ReFitIslandPropagationStatus.RejectedInsufficientComponentSupport:
-                    case ReFitIslandPropagationStatus.RejectedWeight:
-                    case ReFitIslandPropagationStatus.RejectedBudget:
-                        return IslandRejectedColor;
-                }
-            }
-
             if (group != null && group.vertexCount > 1)
                 return new Color(0.1f, 1f, 0.95f, 0.9f);
 
@@ -616,25 +595,10 @@ namespace Orbiters.ReFit.Editor
                 (string.IsNullOrEmpty(point.note) ? string.Empty : "\n" + point.note);
         }
 
-        private static string BuildWeldedGroupLabel(ReFitWeldedGroupDebugPoint group)
-        {
-            var label =
-                $"welded group {group.groupIndex}\n" +
-                $"representative vertex {group.representativeVertexIndex}\n" +
-                $"vertices {Mathf.Max(1, group.vertexCount)}";
-            if (group.islandPropagationStatus != ReFitIslandPropagationStatus.None)
-            {
-                label +=
-                    $"\nisland propagation {group.islandPropagationStatus}" +
-                    $"\ncomponent {group.islandPropagationComponentIndex} ({group.islandPropagationComponentSize} groups), support {group.islandPropagationSupportComponentIndex}:{group.islandPropagationSupportGroupIndex}" +
-                    $"\nsupport distance {group.islandPropagationSupportDistance * 1000f:0.###}mm, weight {group.islandPropagationReceiverWeight:0.###}" +
-                    $"\ncurrent {group.islandPropagationCurrentCorrectionMagnitude * 1000f:0.###}mm, target {group.islandPropagationTargetCorrectionMagnitude * 1000f:0.###}mm, applied {group.islandPropagationAppliedCorrectionMagnitude * 1000f:0.###}mm";
-                if (!string.IsNullOrEmpty(group.islandPropagationReason))
-                    label += "\n" + group.islandPropagationReason;
-            }
-
-            return label;
-        }
+        private static string BuildWeldedGroupLabel(ReFitWeldedGroupDebugPoint group) =>
+            $"welded group {group.groupIndex}\n" +
+            $"representative vertex {group.representativeVertexIndex}\n" +
+            $"vertices {Mathf.Max(1, group.vertexCount)}";
 
         private static string Empty(string value)
         {

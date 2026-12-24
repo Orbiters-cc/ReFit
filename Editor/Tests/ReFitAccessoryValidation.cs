@@ -41,7 +41,6 @@ namespace Orbiters.ReFit.Editor.Tests
                     targetAvatar = target.transform.root.gameObject, targetBodyRenderer = target, assetRenderer = hoodie,
                     mode = ReFitMode.MeshAndBlendshape, targetBlendshapes = new List<string> { "orbit muscles" },
                     settings = new ReFitSettings { replaceArmature = false, transferWeights = false, savePrefab = false, prefixTransferredShapes = false } };
-                ReFitSettingsPresets.ApplyTightness(request.settings, Orbiters.Toolkit.Editor.Refit.RefitPreferences.Tightness);
                 var lines = new List<string>();
                 foreach (bool enabled in new[] { false, true })
                 {
@@ -97,7 +96,6 @@ namespace Orbiters.ReFit.Editor.Tests
                     try
                     {
                         if (!input.transform.IsChildOf(request.targetAvatar.transform)) throw new InvalidOperationException("Lost target hierarchy.");
-                        ReFitSettingsPresets.ApplyTightness(request.settings, Orbiters.Toolkit.Editor.Refit.RefitPreferences.Tightness);
                         request.settings.coverDifferentBaseBody = coverage;
                         request.targetBlendshapes = live.GetComponent<Orbiters.Toolkit.VRChat.OrbitersRefit>().shapes.Select(s => s.source)
                             .Where(s => allShapes || s == "orbit muscles" || (bodyWeights.TryGetValue(s, out var weight) && weight != 0)).ToList();
@@ -209,7 +207,6 @@ namespace Orbiters.ReFit.Editor.Tests
             try
             {
                 if (!input.transform.IsChildOf(request.targetAvatar.transform)) throw new InvalidOperationException("Lost target hierarchy.");
-                ReFitSettingsPresets.ApplyTightness(request.settings, Orbiters.Toolkit.Editor.Refit.RefitPreferences.Tightness);
                 var weights = new Dictionary<string, float> { { "Hood up", 100 }, { "refit", 100 } };
                 var body = Bake(request.targetBodyRenderer, request.targetBodyRenderer.sharedMesh, new Dictionary<string, float>()); owned.Add(body);
                 var original = Bake(input, input.sharedMesh, weights); owned.Add(original);

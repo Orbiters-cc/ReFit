@@ -29,7 +29,6 @@ namespace Orbiters.ReFit.Editor.Tests
             RunCase(failures, "Input edits with unchanged mesh counts invalidate asynchronous results", InputState_DetectsMeshEdits);
             RunCase(failures, "Transfer cache rejects changed settings and same-count shape data", Cache_RejectsChangedInputs);
             RunCase(failures, "Avatar ancestor names do not change fitting", Garment_AncestorNameIsIrrelevant);
-            RunCase(failures, "Public tightness presets match loose, middle and tight policy", Presets_HaveExpectedEndpoints);
             RunCase(failures, "FBX v2 inserted joint preserves the v1 result within 1mm", Fbx_InsertedJointDoesNotDistortSurface);
         }
 
@@ -428,17 +427,6 @@ namespace Orbiters.ReFit.Editor.Tests
                 try { AssertEquivalentShapes(before, after, Matrix4x4.identity, 0.000001f); }
                 finally { DestroyComputationMesh(before); DestroyComputationMesh(after); }
             }
-        }
-
-        private static void Presets_HaveExpectedEndpoints()
-        {
-            var settings = new ReFitSettings();
-            ReFitSettingsPresets.ApplyTightness(settings, 0f);
-            AssertTrue(settings.clearanceTightnessFactor == 0.85f && settings.clearanceSurfaceGuardIterations == 0, "Loose preset changed.");
-            ReFitSettingsPresets.ApplyTightness(settings, 0.5f);
-            AssertTrue(settings.clearanceTightnessFactor == 0.5f && settings.clearanceMaxTransferredTotalCorrection == 0.035f, "Middle preset changed.");
-            ReFitSettingsPresets.ApplyTightness(settings, 1f);
-            AssertLessOrEqual(Mathf.Abs(settings.clearanceTightnessFactor - 0.08f), 0.000001f, "Tight preset changed.");
         }
 
         private static void Fbx_InsertedJointDoesNotDistortSurface()

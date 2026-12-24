@@ -95,20 +95,9 @@ namespace Orbiters.ReFit.Editor
             get { return root; }
         }
 
-        public void Capture(string label, SkinnedMeshRenderer renderer, ReFitProjectionDebugData projectionDebug = null,
-            ReFitIslandPropagationDebugData islandPropagationDebug = null)
-        {
-            CaptureSnapshot(label, renderer, projectionDebug, islandPropagationDebug);
-        }
+        public void CaptureScenePoseAsDefault(string label, SkinnedMeshRenderer renderer) => Capture(label, renderer);
 
-        public void CaptureScenePoseAsDefault(string label, SkinnedMeshRenderer renderer)
-        {
-            CaptureSnapshot(label, renderer, null, null);
-        }
-
-        private void CaptureSnapshot(string label, SkinnedMeshRenderer renderer,
-            ReFitProjectionDebugData projectionDebug,
-            ReFitIslandPropagationDebugData islandPropagationDebug)
+        public void Capture(string label, SkinnedMeshRenderer renderer, ReFitProjectionDebugData projectionDebug = null)
         {
             if (renderer == null) return;
             try
@@ -139,7 +128,7 @@ namespace Orbiters.ReFit.Editor
                 var meshName = BuildSnapshotMeshName(renderer, snapshotCount, label);
                 ConfigureClone(clone, renderer, cloneRenderer, meshName);
                 AttachProjectionDebug(cloneRenderer, projectionDebug);
-                AttachWeldedGroupDebug(cloneRenderer, islandPropagationDebug);
+                AttachWeldedGroupDebug(cloneRenderer);
                 clone.transform.SetParent(root.transform, true);
                 PositionClone(clone, cloneRenderer != null ? (Renderer)cloneRenderer : clone.GetComponentInChildren<Renderer>(true));
                 LogSnapshot(label, renderer, clone, cloneRenderer);
@@ -164,10 +153,9 @@ namespace Orbiters.ReFit.Editor
             component.visible = true;
         }
 
-        private static void AttachWeldedGroupDebug(SkinnedMeshRenderer cloneRenderer,
-            ReFitIslandPropagationDebugData islandPropagationDebug)
+        private static void AttachWeldedGroupDebug(SkinnedMeshRenderer cloneRenderer)
         {
-            var data = BuildWeldedGroupDebugData(cloneRenderer, islandPropagationDebug);
+            var data = BuildWeldedGroupDebugData(cloneRenderer);
             if (data == null || data.groups == null || data.groups.Length == 0)
                 return;
 
@@ -177,8 +165,7 @@ namespace Orbiters.ReFit.Editor
             component.visible = true;
         }
 
-        private static ReFitWeldedGroupDebugData BuildWeldedGroupDebugData(SkinnedMeshRenderer renderer,
-            ReFitIslandPropagationDebugData islandPropagationDebug)
+        private static ReFitWeldedGroupDebugData BuildWeldedGroupDebugData(SkinnedMeshRenderer renderer)
         {
             if (renderer == null || renderer.sharedMesh == null)
                 return null;
@@ -196,12 +183,11 @@ namespace Orbiters.ReFit.Editor
             if (snapshot == null || snapshot.groupRep == null || snapshot.groupRep.Length == 0)
                 return null;
 
-            var propagationByGroup = BuildIslandPropagationLookup(islandPropagationDebug);
             var groups = new ReFitWeldedGroupDebugPoint[snapshot.groupRep.Length];
             for (int g = 0; g < groups.Length; g++)
             {
                 int vertex = snapshot.groupRep[g];
-                var group = new ReFitWeldedGroupDebugPoint
+                groups[g] = new ReFitWeldedGroupDebugPoint
                 {
                     groupIndex = g,
                     representativeVertexIndex = vertex,
@@ -212,54 +198,9 @@ namespace Orbiters.ReFit.Editor
                         ? snapshot.localVertices[vertex]
                         : Vector3.zero
                 };
-                if (propagationByGroup != null &&
-                    g < propagationByGroup.Length &&
-                    propagationByGroup[g] != null)
-                {
-                    var propagation = propagationByGroup[g];
-                    group.islandPropagationComponentIndex = propagation.componentIndex;
-                    group.islandPropagationComponentSize = propagation.componentSize;
-                    group.islandPropagationSupportComponentIndex = propagation.supportComponentIndex;
-                    group.islandPropagationSupportGroupIndex = propagation.supportGroupIndex;
-                    group.islandPropagationStatus = propagation.status;
-                    group.islandPropagationReason = propagation.reason;
-                    group.islandPropagationSupportDistance = propagation.supportDistance;
-                    group.islandPropagationReceiverWeight = propagation.receiverWeight;
-                    group.islandPropagationCurrentCorrectionMagnitude = propagation.currentCorrectionMagnitude;
-                    group.islandPropagationTargetCorrectionMagnitude = propagation.targetCorrectionMagnitude;
-                    group.islandPropagationAppliedCorrectionMagnitude = propagation.appliedCorrectionMagnitude;
-                }
-                groups[g] = group;
             }
 
             return new ReFitWeldedGroupDebugData { groups = groups };
-        }
-
-        private static ReFitIslandPropagationDebugPoint[] BuildIslandPropagationLookup(
-            ReFitIslandPropagationDebugData data)
-        {
-            if (data == null || data.groups == null || data.groups.Length == 0)
-                return null;
-
-            int max = -1;
-            for (int i = 0; i < data.groups.Length; i++)
-            {
-                var point = data.groups[i];
-                if (point != null)
-                    max = Mathf.Max(max, point.groupIndex);
-            }
-            if (max < 0)
-                return null;
-
-            var lookup = new ReFitIslandPropagationDebugPoint[max + 1];
-            for (int i = 0; i < data.groups.Length; i++)
-            {
-                var point = data.groups[i];
-                if (point == null || point.groupIndex < 0 || point.groupIndex >= lookup.Length)
-                    continue;
-                lookup[point.groupIndex] = point;
-            }
-            return lookup;
         }
 
         public void Finish()
@@ -403,24 +344,6 @@ namespace Orbiters.ReFit.Editor
                 $"mode={request.mode}, asset='{NameOf(request.assetRenderer)}', source='{NameOf(request.sourceAvatar)}', target='{NameOf(request.targetAvatar)}', " +
                 $"targetShape='{request.targetBlendshape}', replaceArmature={BoolSetting(settings, s => s.replaceArmature)}, transferWeights={BoolSetting(settings, s => s.transferWeights)}, " +
                 $"captureProjectionDebug={BoolSetting(settings, s => s.captureProjectionDebug)}, " +
-                $"clearanceCorrection={BoolSetting(settings, s => s.enableClearanceCorrection)}, tightening={FloatSetting(settings, s => 1f - Mathf.Clamp01(s.clearanceTightnessFactor))}, " +
-                $"clearanceRetention={FloatSetting(settings, s => s.clearanceTightnessFactor)}, inwardStrength={FloatSetting(settings, s => s.clearanceInwardStrength)}, " +
-                $"expansionStart={FloatSetting(settings, s => s.clearanceExpansionStart)}, expansionFull={FloatSetting(settings, s => s.clearanceExpansionFull)}, " +
-                $"clearanceSmoothing={IntSetting(settings, s => s.clearanceSmoothingIterations)}x{FloatSetting(settings, s => s.clearanceSmoothingStrength)}, " +
-                $"surfaceGuard={IntSetting(settings, s => s.clearanceSurfaceGuardIterations)}x{FloatSetting(settings, s => s.clearanceSurfaceGuardStrength)}, " +
-                $"maxSurfaceGuard={FloatSetting(settings, s => s.clearanceMaxSurfaceGuardCorrection)}, " +
-                $"surfaceGuardTrigger={FloatSetting(settings, s => s.clearanceSurfaceGuardTriggerDistance)}, " +
-                $"surfaceGuardEdgeSamples={IntSetting(settings, s => s.clearanceSurfaceGuardEdgeSamples)}, " +
-                $"maxPrimaryTotal={FloatSetting(settings, s => s.clearanceMaxPrimaryTotalCorrection)}, " +
-                $"maxTransferredTotal={FloatSetting(settings, s => s.clearanceMaxTransferredTotalCorrection)}, " +
-                $"transferredInwardScale={FloatSetting(settings, s => s.clearanceTransferredInwardScale)}, " +
-                $"openBoundaryScale={FloatSetting(settings, s => s.clearanceOpenBoundaryCorrectionScale)}, " +
-                $"lowConfidenceScale={FloatSetting(settings, s => s.clearanceLowConfidenceCorrectionScale)}, " +
-                $"upperBodyHemFollowScale={FloatSetting(settings, s => s.upperBodyGarmentHemFollowScale)}, " +
-                $"islandPropagation={BoolSetting(settings, s => s.clearancePropagateDisconnectedIslands)}x{FloatSetting(settings, s => s.clearanceIslandPropagationStrength)}, " +
-                $"islandPropagationSearch={FloatSetting(settings, s => s.clearanceIslandPropagationSearchDistance)}, " +
-                $"maxIslandPropagation={FloatSetting(settings, s => s.clearanceMaxIslandPropagationCorrection)}, " +
-                $"islandPropagationDonorThreshold={FloatSetting(settings, s => s.clearanceIslandPropagationMinDonorCorrection)}, " +
                 $"maxProjectionDistance={FloatSetting(settings, s => s.maxProjectionDistance)}, falloffStartDistance={FloatSetting(settings, s => s.falloffStartDistance)}.");
         }
 
@@ -491,11 +414,6 @@ namespace Orbiters.ReFit.Editor
         private static string FloatSetting(ReFitSettings settings, Func<ReFitSettings, float> getter)
         {
             return settings != null ? getter(settings).ToString("0.###") : "default";
-        }
-
-        private static string IntSetting(ReFitSettings settings, Func<ReFitSettings, int> getter)
-        {
-            return settings != null ? getter(settings).ToString() : "default";
         }
 
         private static string NameOf(Object obj)

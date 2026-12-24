@@ -410,9 +410,6 @@ namespace Orbiters.ReFit.Editor.Tests
                 // As My Avatar tells it: resized from another body, not made for the original base.
                 request.settings.madeForAnotherBody = request.settings.coverDifferentBaseBody && setup.placed && !setup.madeForOriginal &&
                                                       Orbiters.Toolkit.Editor.VRChat.Refit.ClothingCoverage.Resized(attachment);
-                // Clothing (underwear and swimwear included) fits snug, as the window's default.
-                ReFitSettingsPresets.ApplyTightness(request.settings, toolkit ? Orbiters.Toolkit.Editor.Refit.RefitPreferences.DefaultTightness
-                    : ReFitClothingDetection.IsClothing(clothing, request.targetAvatar) ? .93f : 0f);
                 return request;
             }
 
@@ -487,16 +484,10 @@ namespace Orbiters.ReFit.Editor.Tests
                         }
                         lines.Add("registration moves: " + string.Join(", ", parts) + $"; lies within p50 {registration.medianGap * 1000:F1}mm p95 {registration.p95Gap * 1000:F1}mm");
                     };
-                    // The room over the skin after each step covering the target (where the ease comes from).
-                    var stepRegions = ReFitEaseProbe.Regions(fixture.target, out var stepArms);
-                    var stepLines = new List<string>();
-                    ReFitEngine.CoverStepCaptured = (step, asset, body, deltas) =>
-                        stepLines.Add($"step {step}: " + ReFitEaseProbe.MeasureStep(asset, body, deltas, stepRegions, stepArms));
                     var watch = System.Diagnostics.Stopwatch.StartNew();
                     ReFitComputation comp = null;
                     try { yield return new ReFitEngine().RunCoroutine(request, null, c => comp = c); }
-                    finally { ReFitClothFit.CoverageCaptured = null; ReFitBodyRegistration.Captured = null; ReFitEngine.CoverStepCaptured = null; }
-                    lines.AddRange(stepLines);
+                    finally { ReFitClothFit.CoverageCaptured = null; ReFitBodyRegistration.Captured = null; }
                     watch.Stop();
                     if (!comp.success) throw new InvalidOperationException(string.Join("\n", comp.report.messages));
                     owned.Add(comp.mesh);
@@ -508,11 +499,10 @@ namespace Orbiters.ReFit.Editor.Tests
                                 System.Globalization.CultureInfo.InvariantCulture, out double ms))
                             result.phases.Add((message.text.Substring(0, colon), ms));
                     }
-                    lines.Add($"label={label}, replaceArmature={replaceArmature}, cover={request.settings.coverDifferentBaseBody}, settings={settings}, " +
-                              $"tightness={request.settings.clearanceTightnessFactor:F3}, engineMs={watch.ElapsedMilliseconds}");
+                    lines.Add($"label={label}, replaceArmature={replaceArmature}, cover={request.settings.coverDifferentBaseBody}, settings={settings}, engineMs={watch.ElapsedMilliseconds}");
                     lines.AddRange(comp.report.messages.Where(m => m.severity != ReFitSeverity.Info || m.code.Contains("spread") ||
                         m.code.Contains("star") || m.code.Contains("weights") || m.code.Contains("enclosed") || m.code.Contains("drape") || m.code.StartsWith("cloth-fit") || m.code == "surface-coverage" ||
-                        m.code.Contains("registration") || m.code.Contains("retarget") || m.code.Contains("armature-kept") || m.code == "declip").Select(m => m.ToString()));
+                        m.code.Contains("registration") || m.code.Contains("retarget") || m.code.Contains("armature-kept")).Select(m => m.ToString()));
 
                     var outputBones = OutputBones(comp, fixture);
                     lines.Add(Bindings(comp, fixture.clothing));
@@ -1058,11 +1048,6 @@ namespace Orbiters.ReFit.Editor.Tests
             foreach (var pair in spec.Split(';').Where(p => p.Contains("=")))
             {
                 var parts = pair.Split('=');
-                if (parts[0].Trim() == "tightness")
-                {
-                    ReFitSettingsPresets.ApplyTightness(settings, float.Parse(parts[1].Trim(), System.Globalization.CultureInfo.InvariantCulture));
-                    continue;
-                }
                 var field = typeof(ReFitSettings).GetField(parts[0].Trim());
                 if (field == null) throw new ArgumentException("Unknown ReFit setting " + parts[0]);
                 field.SetValue(settings, Convert.ChangeType(parts[1].Trim(), field.FieldType, System.Globalization.CultureInfo.InvariantCulture));
@@ -1387,8 +1372,7 @@ namespace Orbiters.ReFit.Editor.Tests
             if (comp.projectionDebug?.points != null) foreach (var p in comp.projectionDebug.points) byGroup[p.groupIndex] = p;
             var m = fixture.clothing.transform.localToWorldMatrix;
             var a = original.vertices; var b = fitted.vertices;
-            var csv = new List<string> { "v,group,ax,ay,az,fx,fy,fz,region,srcHitX,srcHitY,srcHitZ,srcDist,srcRegion,tgtHitX,tgtHitY,tgtHitZ,tgtDist,tgtRegion,falloff,decision,chainX,chainY,chainZ,rawX,rawY,rawZ,refitX,refitY,refitZ" };
-            var raw = comp.debugPrimaryRawLocalDeltas;
+            var csv = new List<string> { "v,group,ax,ay,az,fx,fy,fz,region,srcHitX,srcHitY,srcHitZ,srcDist,srcRegion,tgtHitX,tgtHitY,tgtHitZ,tgtDist,tgtRegion,falloff,decision,chainX,chainY,chainZ,refitX,refitY,refitZ" };
             var refit = new Vector3[comp.mesh.vertexCount];
             int refitIndex = comp.primaryShapeName != null ? comp.mesh.GetBlendShapeIndex(comp.primaryShapeName) : -1;
             if (refitIndex >= 0) comp.mesh.GetBlendShapeFrameVertices(refitIndex, 0, refit, null, null);
@@ -1400,9 +1384,8 @@ namespace Orbiters.ReFit.Editor.Tests
                 var s = p != null ? m.MultiplyPoint3x4(p.sourceHitLocalPoint) : Vector3.zero;
                 var t = p != null ? m.MultiplyPoint3x4(p.targetHitLocalPoint) : Vector3.zero;
                 var c = p != null && p.chainedTargetValid ? m.MultiplyPoint3x4(p.chainedTargetLocalPoint) : Vector3.zero;
-                var r = raw != null && i < raw.Length ? m.MultiplyVector(raw[i]) : Vector3.zero;
                 var d = m.MultiplyVector(refit[i]);
-                csv.Add(string.Join(",", new object[] { i, g, a[i].x, a[i].y, a[i].z, b[i].x, b[i].y, b[i].z, p?.assetRegion, s.x, s.y, s.z, p?.sourceDistance, p?.sourceHitRegion, t.x, t.y, t.z, p?.targetDistance, p?.targetHitRegion, p?.falloff, p?.weightDecision, c.x, c.y, c.z, r.x, r.y, r.z, d.x, d.y, d.z }
+                csv.Add(string.Join(",", new object[] { i, g, a[i].x, a[i].y, a[i].z, b[i].x, b[i].y, b[i].z, p?.assetRegion, s.x, s.y, s.z, p?.sourceDistance, p?.sourceHitRegion, t.x, t.y, t.z, p?.targetDistance, p?.targetHitRegion, p?.falloff, p?.weightDecision, c.x, c.y, c.z, d.x, d.y, d.z }
                     .Select(o => o is float f ? f.ToString("F5", inv) : Convert.ToString(o, inv))));
             }
             File.WriteAllLines(Output + label + "-vertices.csv", csv);

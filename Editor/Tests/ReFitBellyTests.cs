@@ -58,12 +58,9 @@ namespace Orbiters.ReFit.Editor.Tests
                     ? BuildBlendshapeOnlyRequest(fixture, clothing.renderer)
                     : BuildMeshAndBlendshapeRequest(fixture, clothing.renderer, false);
                 // Both entry points can transfer a shape to clothing already fitted to this avatar.
-                // Source-to-target proportion conversion retains its existing hem restraint.
                 request.sourceAvatar = fixture.target.root;
                 request.sourceBodyRenderer = fixture.target.renderer;
                 request.targetBlendshape = "Belly";
-                request.settings.enableClearanceCorrection = false;
-                request.settings.upperBodyGarmentHemFollowScale = 0.18f;
                 var comp = new ReFitEngine().Run(request);
                 var baked = new Mesh();
                 try

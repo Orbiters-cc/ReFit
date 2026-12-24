@@ -31,18 +31,6 @@ namespace Orbiters.ReFit
             shapeWorkers = maxShapeWorkers > 0 ? Math.Min(8, maxShapeWorkers)
                 : Math.Min(8, Math.Max(1, Environment.ProcessorCount / 2));
         }
-        private const int DetachedCoherenceMinGroups = 8;
-        private const float DetachedCoherenceMinMotion = 0.006f;
-        private const float DetachedCoherenceMaxP95EdgeRatio = 1.35f;
-        private const float DetachedCoherenceMaxEdgeRatio = 2.0f;
-        private const float DetachedCoherenceMaxP95DeltaJump = 0.012f;
-        private const float DetachedCoherencePartialMotionRatio = 0.55f;
-        private const float DetachedCoherenceMovingSampleRatio = 0.55f;
-        private const float DetachedCoherenceMaxClusterDistance = 0.06f;
-        private const float DetachedCoherenceSurfaceFollowStrength = 1f;
-        private const int DetachedCoherenceSurfaceFillIterations = 48;
-        private const int DetachedCoherenceSurfaceSmoothIterations = 3;
-        private const float DetachedCoherenceSurfaceSmoothStrength = 0.35f;
 
         // ------------------------------------------------------------------
         // Public API
@@ -279,7 +267,6 @@ namespace Orbiters.ReFit
             public Vector3[] deltas;
             public string identity;
             // background results
-            public Vector3[] rawLocalDeltas;
             public Vector3[] localDeltas;
             public Vector3[] normalDeltas;
             public Vector3[] tangentDeltas;
@@ -306,35 +293,25 @@ namespace Orbiters.ReFit
             /// <summary>The target without the followed shapes it shows (see <see cref="ShapeTask.shown"/>), or null when it shows none.</summary>
             public MeshSnapshot targetBare;
             public readonly List<MeshSnapshot> coverageLayers = new List<MeshSnapshot>();
-            // Each layer's vertices as authored (before its own refit), when the layer order is kept, and whether it was refitted.
+            // Each layer's vertices as authored (before its own refit), when the layer order is kept.
             public readonly List<Vector3[]> coverageLayersAuthored = new List<Vector3[]>();
-            public readonly List<bool> coverageLayersRefitted = new List<bool>();
             // Each layer's name, read on the main thread for the coverage diagnostics.
             public readonly List<string> coverageLayerNames = new List<string>();
-            // Clipped groups another surface covers as authored: the body coverage leaves them in place. Covers of every group:
-            // in shapes, fabric stays beneath what lies over it.
-            public bool[] hiddenGroups;
-            // Different-base coverage's last step, for the refit and each transferred frame.
-            public ReFitDrape drape;
-            // The clothing was made for another body than the source (see AuthoredUnder): its limbs cover what came through them.
+            // The clothing was made for another body than the source (see AuthoredUnder): it goes around the source first.
             public bool madeForAnother;
-            public ReFitSurfaceCoverage.Cover?[] hiddenCovers;
             public MeshBvh targetBvh;
-            /// <summary>The source body laid onto the target (mesh refits between two bodies), or null.</summary>
+            /// <summary>The source body laid onto the target, or null (shapes only; one body on which nothing is fitted anew).</summary>
             public ReFitBodyRegistration registration;
             /// <summary>Per source body bone, the transform carrying it onto the target skeleton (see SkeletonRetarget), or null.</summary>
             public Matrix4x4[] sourceBoneRetarget;
-            /// <summary>The clothing fitted like cloth (see <see cref="ReFitSettings.clothFit"/>), or null.</summary>
+            /// <summary>The clothing on the target, draping the shape frames.</summary>
             public ReFitClothFit clothFit;
             // Each group's matching point on the target body for its source match (the same anatomical point), for debugging.
             public SurfaceBinding[] chainedTargetBindings;
             public List<ShapeTask> shapes = new List<ShapeTask>();
-            public bool assetIsLikelyUpperBodyGarment;
 
             public BodyRegion[] assetGroupRegions;
             public BodyRegion[] sourceTriRegions;
-            /// <summary>The source's triangle regions with the shoulders in the torso: the limbs a sleeve or a leg lies over.</summary>
-            public BodyRegion[] sourceLimbRegions;
             public BodyRegion[] targetTriRegions;
             // Per target vertex, how much of its skinning is the legs', the feet not (LegShares).
             public float[] targetLegShares;
@@ -354,7 +331,6 @@ namespace Orbiters.ReFit
             public bool transferWeights;
 
             // background outputs
-            public Vector3[] primaryRawLocalDeltas;
             public Vector3[] primaryLocalDeltas;
             public Vector3[] primaryNormalDeltas;
             public Vector3[] primaryTangentDeltas;
@@ -368,8 +344,6 @@ namespace Orbiters.ReFit
             public string bindingSettingsIdentity;
             public BoneWeight[] newWeights;
             public ReFitWeightTransferDebugInfo weightDebug;
-            public float[] upperBodyHemWeights;
-            public float[] openBoundaryWeights;
 
             // background progress
             public volatile string backgroundLabel = "Computing...";
@@ -386,36 +360,6 @@ namespace Orbiters.ReFit
                 worker.comp = new ReFitComputation();
                 return worker;
             }
-        }
-
-        private struct DetachedShapeArtifactMetrics
-        {
-            public int groups;
-            public int edges;
-            public float minMotion;
-            public float averageMotion;
-            public float maxMotion;
-            public float p95EdgeRatio;
-            public float maxEdgeRatio;
-            public float p95DeltaJump;
-            public float maxDeltaJump;
-        }
-
-        private struct DetachedComponentBounds
-        {
-            public Vector3 min;
-            public Vector3 max;
-            public bool valid;
-        }
-
-        private sealed class DetachedSurfaceSupport
-        {
-            public MeshSnapshot surface;
-            public MeshBvh bvh;
-            public int[] triangleComponents;
-            // Per triangle, its component's size (int.MinValue for no component): the support rule's rank.
-            public int[] triangleRanks;
-            public BodyRegion[] triangleRegions;
         }
 
         // ------------------------------------------------------------------
@@ -445,9 +389,6 @@ namespace Orbiters.ReFit
                 state.comp.assetRendererPath = stage.assetRendererPath;
                 state.sourceIsTarget = stage.sourceIsTarget;
                 state.wantMesh = request.mode != ReFitMode.Blendshape;
-                state.assetIsLikelyUpperBodyGarment = state.settings.garmentKind == ReFitGarmentKind.UpperBody ||
-                    (state.settings.garmentKind == ReFitGarmentKind.Auto && IsLikelyUpperBodyGarment(stage.assetRenderer));
-
                 ProportionChecker.Check(stage, state.settings, report);
 
                 // Resolve requested blendshapes
@@ -525,14 +466,13 @@ namespace Orbiters.ReFit
                     var originalTransform = ReFitUtility.ResolvePath(request.targetAvatar.transform, path);
                     originalTarget = originalTransform != null ? originalTransform.GetComponent<SkinnedMeshRenderer>() : null;
                 }
-                // Shapes added to clothing fitted across bases are covered and draped as the fit's own were, whoever asks.
+                // Shapes added to clothing fitted across bases are covered as the fit's own were, whoever asks.
                 if (metadata != null && metadata.coverDifferentBaseBody && !state.settings.coverDifferentBaseBody)
                 {
                     state.settings.coverDifferentBaseBody = true;
-                    report.Info("coverage-kept", "The clothing was fitted from another base: its new shapes are covered and draped like the fit.");
+                    report.Info("coverage-kept", "The clothing was fitted from another base: its new shapes are covered like the fit.");
                 }
-                // Covered as made for another body, its new shapes keep the guards the fit had: its pieces follow the fabric, its
-                // sleeves and legs cover the limbs that came through them.
+                // Its pieces follow the fabric held over the garments worn under it, as in the fit.
                 if (metadata != null && metadata.madeForAnother) state.madeForAnother = true;
                 state.targetIdentity = ReFitCacheIdentity.Renderer(originalTarget, false);
                 string worn = ReFitWornShapes.Describe(stage.targetBody, request.wornBodyShapes);
@@ -609,13 +549,8 @@ namespace Orbiters.ReFit
                 state.sourceTriRegions = state.wantMesh && state.sourceBody != state.targetBasis
                     ? TriangleRegions(state.sourceBody, sourceRegions)
                     : state.targetTriRegions;
-                if (state.wantMesh && state.sourceBody != state.targetBasis)
-                    state.sourceLimbRegions = TriangleRegions(state.sourceBody, HumanoidBoneMapper.ClassifyBones(stage.sourceRoot, stage.sourceHumanMap, true));
-                // Shapes added to a fit made for another body drape from the fit over the target: its limbs are the target's.
-                else if (state.madeForAnother && !state.wantMesh)
-                    state.sourceLimbRegions = TriangleRegions(state.targetBasis, HumanoidBoneMapper.ClassifyBones(stage.targetRoot, stage.targetHumanMap, true));
                 state.assetGroupRegions = AssetGroupRegions(state.asset, stage, sourceRegions);
-                if (state.wantMesh && state.sourceBody != state.targetBasis && state.settings.registerBodies)
+                if (state.wantMesh && state.sourceBody != state.targetBasis)
                     state.sourceBoneRetarget = SkeletonRetarget(stage, stage.sourceBody);
 
                 // Bone plan (no weight transfer here — that runs in the background)
@@ -818,60 +753,13 @@ namespace Orbiters.ReFit
             return groupDeltas;
         }
 
-        private static SurfaceBinding[] BuildTransferBindingsFromMetadata(State state, MeshSnapshot targetBasis)
-        {
-            var metadata = state?.targetSpaceMetadata;
-            var asset = state?.asset;
-            if (metadata == null || asset == null || targetBasis == null ||
-                metadata.transferTriangles == null || metadata.transferBarycentrics == null ||
-                metadata.groupCount != asset.GroupCount ||
-                metadata.targetBodyVertexCount != targetBasis.localVertices.Length ||
-                metadata.targetBodyTriangleIndexCount != targetBasis.triangles.Length)
-                return null;
-
-            int groupCount = asset.GroupCount;
-            if (metadata.transferTriangles.Length < groupCount || metadata.transferBarycentrics.Length < groupCount)
-                return null;
-
-            var bindings = new SurfaceBinding[groupCount];
-            for (int g = 0; g < groupCount; g++)
-            {
-                int triangle = metadata.transferTriangles[g];
-                if (triangle < 0 || triangle * 3 + 2 >= targetBasis.triangles.Length)
-                    continue;
-
-                var bary = metadata.transferBarycentrics[g];
-                bindings[g] = new SurfaceBinding
-                {
-                    valid = true,
-                    triangle = triangle,
-                    bary = bary,
-                    point = targetBasis.BaryPoint(triangle, bary),
-                    distance = 0f,
-                    normalDot = 1f
-                };
-            }
-
-            return bindings;
-        }
-
         private static void ApplyMetadataFalloff(ReFitGeneratedAssetMetadataData metadata, float[] falloff)
         {
             if (metadata == null || metadata.falloff == null || falloff == null ||
-                metadata.falloff.Length < falloff.Length)
+                metadata.falloff.Length != falloff.Length)
                 return;
 
             Array.Copy(metadata.falloff, falloff, falloff.Length);
-        }
-
-        private static float[] CloneMetadataWeights(float[] weights, int groupCount)
-        {
-            if (weights == null || groupCount <= 0 || weights.Length < groupCount)
-                return null;
-
-            var clone = new float[groupCount];
-            Array.Copy(weights, clone, groupCount);
-            return clone;
         }
 
         private static Vector3 TargetShapeDeltaToWorld(
@@ -951,88 +839,13 @@ namespace Orbiters.ReFit
             return null;
         }
 
-        private static ReFitClearanceCorrection.Profile BuildClearanceProfileFromMetadata(
-            State state,
-            MeshSnapshot targetBasis,
-            SurfaceBinding[] targetBindings,
-            Vector3[] primaryGroupDeltas)
-        {
-            var metadata = state?.targetSpaceMetadata;
-            var asset = state?.asset;
-            if (metadata == null || asset == null || targetBasis == null ||
-                metadata.clearanceEligible == null ||
-                metadata.sourceClearance == null ||
-                metadata.groupCount != asset.GroupCount ||
-                metadata.clearanceEligible.Length < asset.GroupCount ||
-                metadata.sourceClearance.Length < asset.GroupCount)
-                return null;
-
-            var profile = new ReFitClearanceCorrection.Profile
-            {
-                eligible = new bool[asset.GroupCount],
-                sourceClearance = new float[asset.GroupCount],
-                sourceBodyPoint = new Vector3[asset.GroupCount]
-            };
-
-            var localToWorld = asset.rendererLocalToWorld;
-            for (int g = 0; g < asset.GroupCount; g++)
-            {
-                if (!metadata.clearanceEligible[g])
-                    continue;
-
-                profile.eligible[g] = true;
-                profile.sourceClearance[g] = metadata.sourceClearance[g];
-                if (metadata.sourcePrimaryExpansion != null &&
-                    metadata.sourcePrimaryExpansion.Length > g &&
-                    targetBindings != null &&
-                    targetBindings.Length > g &&
-                    targetBindings[g].valid)
-                {
-                    var normal = targetBasis.BaryNormal(targetBindings[g].triangle, targetBindings[g].bary);
-                    profile.sourceBodyPoint[g] = targetBindings[g].point - normal * metadata.sourcePrimaryExpansion[g];
-                }
-                else if (metadata.sourceBodyPointFromRefitLocalOffset != null &&
-                         metadata.sourceBodyPointFromRefitLocalOffset.Length > g)
-                {
-                    int rep = asset.groupRep[g];
-                    var primary = primaryGroupDeltas != null && g < primaryGroupDeltas.Length
-                        ? primaryGroupDeltas[g]
-                        : Vector3.zero;
-                    profile.sourceBodyPoint[g] =
-                        asset.worldVertices[rep] + primary +
-                        localToWorld.MultiplyVector(metadata.sourceBodyPointFromRefitLocalOffset[g]);
-                }
-                else if (metadata.sourceBodyPointLocal != null && metadata.sourceBodyPointLocal.Length > g)
-                {
-                    profile.sourceBodyPoint[g] = localToWorld.MultiplyPoint3x4(metadata.sourceBodyPointLocal[g]);
-                }
-                else
-                {
-                    profile.eligible[g] = false;
-                    continue;
-                }
-                profile.eligibleGroups++;
-            }
-
-            return profile.eligibleGroups > 0 ? profile : null;
-        }
-
         private static ReFitGeneratedAssetMetadataData BuildGeneratedMetadata(
             State state,
             MeshSnapshot targetBasis,
-            SurfaceBinding[] transferBindings,
-            float[] falloff,
-            ReFitClearanceCorrection.Profile clearanceProfile,
-            Vector3[] primaryGroupDeltas)
+            float[] falloff)
         {
             var asset = state?.asset;
-            if (asset == null || targetBasis == null || transferBindings == null || falloff == null ||
-                clearanceProfile == null || asset.GroupCount == 0)
-                return null;
-
-            int groupCount = asset.GroupCount;
-            if (transferBindings.Length < groupCount || falloff.Length < groupCount)
-                return null;
+            if (asset == null || targetBasis == null || falloff == null || asset.GroupCount == 0) return null;
 
             var data = new ReFitGeneratedAssetMetadataData
             {
@@ -1041,9 +854,6 @@ namespace Orbiters.ReFit
                 bindingSettingsIdentity = state.bindingSettingsIdentity,
                 coverDifferentBaseBody = state.settings.coverDifferentBaseBody,
                 madeForAnother = state.madeForAnother,
-                groupCount = groupCount,
-                targetBodyVertexCount = targetBasis.localVertices.Length,
-                targetBodyTriangleIndexCount = targetBasis.triangles.Length,
                 targetBodyBoneCount = targetBasis.boneMatrices != null ? targetBasis.boneMatrices.Length : 0,
                 hasDeltaWorldToLocal = true,
                 deltaWorldToLocal = asset.rendererWorldToLocal,
@@ -1053,47 +863,8 @@ namespace Orbiters.ReFit
                 targetBodyShapeBoneValid = targetBasis.boneMatrixValid != null
                     ? (bool[])targetBasis.boneMatrixValid.Clone()
                     : null,
-                transferTriangles = new int[groupCount],
-                transferBarycentrics = new Vector3[groupCount],
-                falloff = new float[groupCount],
-                upperBodyHemWeights = CloneMetadataWeights(state.upperBodyHemWeights, groupCount),
-                openBoundaryWeights = CloneMetadataWeights(state.openBoundaryWeights, groupCount),
-                clearanceEligible = new bool[groupCount],
-                sourceClearance = new float[groupCount],
-                sourcePrimaryExpansion = new float[groupCount],
-                sourceBodyPointLocal = new Vector3[groupCount],
-                sourceBodyPointFromRefitLocalOffset = new Vector3[groupCount]
+                falloff = (float[])falloff.Clone()
             };
-
-            var worldToLocal = asset.rendererWorldToLocal;
-            for (int g = 0; g < groupCount; g++)
-            {
-                var binding = transferBindings[g];
-                data.transferTriangles[g] = binding.valid ? binding.triangle : -1;
-                data.transferBarycentrics[g] = binding.valid ? binding.bary : Vector3.zero;
-                data.falloff[g] = falloff[g];
-
-                bool eligible = g < clearanceProfile.eligible.Length && clearanceProfile.eligible[g];
-                data.clearanceEligible[g] = eligible;
-                if (!eligible)
-                    continue;
-
-                data.sourceClearance[g] = clearanceProfile.sourceClearance[g];
-                data.sourceBodyPointLocal[g] = worldToLocal.MultiplyPoint3x4(clearanceProfile.sourceBodyPoint[g]);
-                if (binding.valid)
-                {
-                    var normal = targetBasis.BaryNormal(binding.triangle, binding.bary);
-                    data.sourcePrimaryExpansion[g] =
-                        Vector3.Dot(binding.point - clearanceProfile.sourceBodyPoint[g], normal);
-                }
-                int rep = asset.groupRep[g];
-                var primary = primaryGroupDeltas != null && g < primaryGroupDeltas.Length
-                    ? primaryGroupDeltas[g]
-                    : Vector3.zero;
-                data.sourceBodyPointFromRefitLocalOffset[g] =
-                    worldToLocal.MultiplyVector(clearanceProfile.sourceBodyPoint[g] - asset.worldVertices[rep] - primary);
-            }
-
             return data;
         }
 
@@ -1176,7 +947,7 @@ namespace Orbiters.ReFit
         private void ComputeGeometry(State state)
         {
             // The stages and what each hands the next: the bodies' hierarchies, the correspondence (bindings, the registration,
-            // falloff), the primary fit (by one of three paths), the shape frames, the skin weights.
+            // falloff), the fit, the shape frames, the skin weights.
             IndexBodies(state);
             var correspondence = Correspond(state);
             var fit = FitPrimary(state, correspondence);
@@ -1203,9 +974,6 @@ namespace Orbiters.ReFit
             public ReFitBodyRegistration laid;
             /// <summary>Per group, how much of the motion it takes (its distance to the first surface).</summary>
             public float[] falloff;
-            public ReFitClearanceCorrection.Profile clearanceProfile;
-            /// <summary>The target bindings saved with an earlier fit of this clothing (shapes added to it), or null.</summary>
-            public SurfaceBinding[] metadataTransferBindings;
         }
 
         /// <summary>The primary fit and what the shape frames need of it (<see cref="FitPrimary"/>).</summary>
@@ -1215,8 +983,7 @@ namespace Orbiters.ReFit
             public Vector3[] primaryGroupDeltas;
             /// <summary>Each group's point on the target as fitted, for the frames' body motion.</summary>
             public SurfaceBinding[] transferBindings;
-            /// <summary>The coverage of the body (different-base passes) and of each garment worn under it.</summary>
-            public ReFitSurfaceCoverage coverage;
+            /// <summary>The coverage of each garment worn under it.</summary>
             public List<ReFitSurfaceCoverage> layerCoverage;
         }
 
@@ -1228,15 +995,12 @@ namespace Orbiters.ReFit
             var targetBasis = state.targetBasis;
             int groupCount = asset.GroupCount;
             state.tubes = ReFitTubeField.Build(asset, settings.preserveClosedTubes);
-            state.openBoundaryWeights =
-                CloneMetadataWeights(state.targetSpaceMetadata?.openBoundaryWeights, groupCount) ??
-                BuildOpenBoundaryWeights(asset);
 
             // Spatial indices
             SetBackgroundProgress(state, 0.05f, "Building spatial indices");
             // Clothing fitted across bases covers the outside of the target: skin enclosed in another part of it (a chest
             // under added breasts) must not be matched, covered or skinned to.
-            bool hidesEnclosed = settings.coverDifferentBaseBody && settings.enableClearanceCorrection;
+            bool hidesEnclosed = settings.coverDifferentBaseBody;
             // Bodies with the same content as an earlier refit's (the outfit's other pieces) share what was derived from them.
             ReFitBodyCache.Attach(targetBasis);
             ReFitBodyCache.Attach(state.targetBare);
@@ -1250,7 +1014,7 @@ namespace Orbiters.ReFit
         }
 
         // Binds the clothing to the first surface, carries the bindings onto the target (through the registration of two
-        // bodies), and derives the falloff and the clearance profile.
+        // bodies), and derives the falloff.
         private static Correspondence Correspond(State state)
         {
             var settings = state.settings;
@@ -1282,12 +1046,12 @@ namespace Orbiters.ReFit
                 // are one body: each point is its own, and on it clothing is only fitted anew to cover it or
                 // over the shapes it shows, closed tubes alone never.
                 bool same = state.sourceBody == laidOnto || SameSurface(state.sourceBody, laidOnto);
-                if (settings.registerBodies && same)
+                if (same)
                 {
-                    if (settings.coverDifferentBaseBody && settings.enableClearanceCorrection && Array.IndexOf(state.tubes.groups, false) >= 0 || shownMotion != null)
+                    if (settings.coverDifferentBaseBody && Array.IndexOf(state.tubes.groups, false) >= 0 || shownMotion != null)
                         state.registration = laid = ReFitBodyRegistration.OntoItself(state.sourceBody);
                 }
-                else if (settings.registerBodies)
+                else
                 {
                     SetBackgroundProgress(state, 0.2f, "Laying the bodies onto each other");
                     // Onto the bodies alike, then carried by the shown shapes with the skin it lies on: laid onto large muscles,
@@ -1339,31 +1103,8 @@ namespace Orbiters.ReFit
                 falloff[g] = bindings[g].valid
                     ? DeltaField.Falloff(bindings[g].distance, settings.falloffStartDistance, settings.maxProjectionDistance)
                     : 0f;
-            var clearanceProfile = ReFitClearanceCorrection.BuildProfile(asset, firstSnap, bindings, settings, firstBvh);
-            var metadataTransferBindings = BuildTransferBindingsFromMetadata(state, targetBasis);
-            if (metadataTransferBindings != null)
-            {
-                ApplyMetadataFalloff(state.targetSpaceMetadata, falloff);
-                var metadataProfile = BuildClearanceProfileFromMetadata(
-                    state,
-                    targetBasis,
-                    metadataTransferBindings,
-                    state.targetSpaceBaseGroupDeltas);
-                if (metadataProfile != null)
-                    clearanceProfile = metadataProfile;
-            }
-            state.upperBodyHemWeights =
-                CloneMetadataWeights(state.targetSpaceMetadata?.upperBodyHemWeights, groupCount) ??
-                BuildUpperBodyHemWeights(state);
-
-            // Tubes have their own centerline contact constraints; independent surface pushes collapse them.
-            if (clearanceProfile != null)
-                for (int g = 0; g < groupCount; g++)
-                    if (state.tubes.groups[g] && clearanceProfile.eligible[g])
-                    {
-                        clearanceProfile.eligible[g] = false;
-                        clearanceProfile.eligibleGroups--;
-                    }
+            // Shapes added to a fit follow the body as far as the fit did.
+            ApplyMetadataFalloff(state.targetSpaceMetadata, falloff);
 
             return new Correspondence
             {
@@ -1376,216 +1117,66 @@ namespace Orbiters.ReFit
                 laidIndex = laidIndex,
                 laid = laid,
                 falloff = falloff,
-                clearanceProfile = clearanceProfile,
-                metadataTransferBindings = metadataTransferBindings,
             };
         }
 
-        // The primary fit, by the cloth fit (two bodies laid onto each other), the different-base passes (bodies that cannot
-        // be), or none (shapes added to clothing on the target); then what the frames need.
+        // The clothing on the target: fitted from the source laid onto it, else left as it is (one body, or shapes added to
+        // clothing already there, with its earlier fit as saved); over the garments worn under it; ready for the shape frames.
         private static FitResult FitPrimary(State state, Correspondence c)
         {
             var settings = state.settings;
-            var fit = state.wantMesh && state.registration != null && settings.clothFit ? FitAsCloth(state, c)
-                : state.wantMesh ? FitAcrossBases(state, c)
-                : FitShapesOnly(state, c);
-            FinishFit(state, c, fit);
+            var asset = state.asset;
+            var targetBasis = state.targetBasis;
+            var fit = new FitResult { transferBindings = c.targetBindings, layerCoverage = new List<ReFitSurfaceCoverage>() };
+            if (state.registration != null)
+            {
+                if (settings.coverDifferentBaseBody) DecideMadeForAnother(state, c);
+                SetBackgroundProgress(state, 0.4f, "Draping the clothing over the body");
+                state.clothFit = new ReFitClothFit(asset, c.bindings, c.firstSnap, state.assetGroupRegions, state.cancellationToken)
+                {
+                    targetMasks = state.targetTriCrossMasks, legs = state.targetLegShares, resized = state.madeForAnother || state.assetReposed,
+                };
+                fit.primaryGroupDeltas = state.clothFit.Fit(c.firstSnap, state.sourceTriRegionMasks, state.registration, targetBasis, state.targetBvh,
+                    state.targetTriRegions, c.falloff, state.Report, t => state.backgroundProgress = 0.4f + 0.08f * t);
+            }
+            else fit.primaryGroupDeltas = state.wantMesh ? new Vector3[asset.GroupCount] : state.targetSpaceBaseGroupDeltas;
+
+            if (state.wantMesh)
+            {
+                CoverLayers(state, fit.primaryGroupDeltas);
+                state.primaryLocalDeltas = ToLocalDeltas(state, fit.primaryGroupDeltas, true);
+                if (settings.recalculateNormalDeltas)
+                    (state.primaryNormalDeltas, state.primaryTangentDeltas) = SurfaceDeltas(asset, state.primaryLocalDeltas, null);
+            }
+            if (fit.primaryGroupDeltas != null)
+                fit.transferBindings = BindRefittedAssetToTarget(state, state.targetBvh, fit.primaryGroupDeltas, c.targetBindings);
+            if (state.wantMesh) state.comp.generatedMetadata = BuildGeneratedMetadata(state, targetBasis, c.falloff);
+            if (state.shapes.Count == 0) return fit;
+
+            SetBackgroundProgress(state, 0.48f, "Preparing the body shapes");
+            if (state.clothFit == null)
+            {
+                state.clothFit = new ReFitClothFit(asset, fit.transferBindings, targetBasis, state.assetGroupRegions, state.cancellationToken)
+                    { targetMasks = state.targetTriCrossMasks };
+                state.clothFit.Rest(fit.primaryGroupDeltas, targetBasis, state.targetTriRegionMasks, state.targetBvh, state.targetTriRegions, state.Report);
+            }
+            state.clothFit.PrepareShapes(fit.primaryGroupDeltas, targetBasis, state.targetTriCrossMasks);
+            for (int layer = 0; layer < state.coverageLayers.Count; layer++)
+                fit.layerCoverage.Add(ReFitSurfaceCoverage.Build(asset, state.coverageLayers[layer], fit.primaryGroupDeltas,
+                    state.assetGroupRegions, state.tubes.groups, state.coverageLayersAuthored[layer], state.coverageLayerNames[layer], CarriesPieces(state)));
             return fit;
         }
 
-        // The cloth fit, over the clothing worn under it when asked, then what the frames drape from.
-        private static FitResult FitAsCloth(State state, Correspondence c)
+        // Clothing made for the source keeps what came through it as made (a strap pressing in, fluff through a collar): it was
+        // meant to. Clothing made for another body and resized onto this one lies under much of the source skin as authored:
+        // nothing there was meant, and it goes around the source before it is fitted. It can lie under little of it (only the
+        // calves through a pair of trousers): the caller's word decides.
+        private static void DecideMadeForAnother(State state, Correspondence c)
         {
-            var settings = state.settings;
-            var asset = state.asset;
-            var targetBasis = state.targetBasis;
-            var bvhTarget = state.targetBvh;
-            var bindings = c.bindings;
-            var targetBindings = c.targetBindings;
-            var firstSnap = c.firstSnap;
-            var firstBvh = c.firstBvh;
-            var transferBindings = targetBindings;
-            bool covers = settings.coverDifferentBaseBody && settings.enableClearanceCorrection;
-            if (covers)
-            {
-                // Clothing made for the source keeps what came through it as made (a strap pressing in, fluff through a
-                // collar): it was meant to. Clothing made for another body and resized onto this one lies under much of the
-                // source skin as authored: nothing there was meant, and it goes around the source before it is fitted. It can lie
-                // under little of it (only the calves through a pair of trousers): the caller's word decides.
-                float under = AuthoredUnder(asset, bindings, firstSnap);
-                state.madeForAnother = settings.madeForAnotherBody || under > MadeForAnotherShare;
-                state.Report.Info("cloth-fit-covered", $"{under * 100f:0.0} % of the clothing near the skin lay more than {MadeForAnotherDepth * 1000f:0} mm " +
-                    "under the body it is fitted from: made for " + (state.madeForAnother ? "another body, it goes around this one first." : "it, the fit keeps it as made."));
-            }
-            SetBackgroundProgress(state, 0.4f, "Draping the clothing over the body");
-            state.clothFit = new ReFitClothFit(asset, bindings, firstSnap, state.assetGroupRegions, state.cancellationToken)
-            {
-                targetMasks = state.targetTriCrossMasks, legs = state.targetLegShares, resized = state.madeForAnother || state.assetReposed,
-            };
-            var primaryGroupDeltas = state.clothFit.Fit(firstSnap, state.sourceTriRegionMasks, state.registration, targetBasis, bvhTarget,
-                state.targetTriRegions, c.falloff, state.Report, t => state.backgroundProgress = 0.4f + 0.08f * t);
-            if (covers) CoverLayers(state, primaryGroupDeltas);
-            state.primaryRawLocalDeltas = ToLocalDeltas(state, Declip(state, primaryGroupDeltas, bindings, firstSnap, firstBvh, bvhTarget), true);
-            state.primaryLocalDeltas = state.primaryRawLocalDeltas;
-            if (settings.recalculateNormalDeltas)
-                (state.primaryNormalDeltas, state.primaryTangentDeltas) = SurfaceDeltas(asset, state.primaryLocalDeltas, null);
-            transferBindings = BindRefittedAssetToTarget(state, bvhTarget, primaryGroupDeltas, targetBindings);
-            if (state.shapes.Count > 0)
-            {
-                SetBackgroundProgress(state, 0.48f, "Preparing the body shapes");
-                state.clothFit.PrepareShapes(primaryGroupDeltas, targetBasis, state.targetTriCrossMasks);
-            }
-            return new FitResult { primaryGroupDeltas = primaryGroupDeltas, transferBindings = transferBindings };
-        }
-
-        // The different-base passes: the bound displacement, smoothed, then clearance, tubes, coverage and drape.
-        private static FitResult FitAcrossBases(State state, Correspondence c)
-        {
-            var settings = state.settings;
-            var asset = state.asset;
-            var targetBasis = state.targetBasis;
-            var bvhTarget = state.targetBvh;
-            int groupCount = asset.GroupCount;
-            var bindings = c.bindings;
-            var targetBindings = c.targetBindings;
-            var firstSnap = c.firstSnap;
-            var firstBvh = c.firstBvh;
-            var falloff = c.falloff;
-            var clearanceProfile = c.clearanceProfile;
-            var shownMotion = c.shownMotion;
-            var laidOnto = c.laidOnto;
-            var laidIndex = c.laidIndex;
-            Vector3[] primaryGroupDeltas;
-            var transferBindings = targetBindings;
-            if (shownMotion != null)
-            {
-                // The passes made for bodies that cannot be laid onto each other fit at zero, as before: their clearance and
-                // coverage only push the fabric out, so a shape taken away left the clothing as far out as it had pushed it
-                // (the FBX fixture's sculpt: 28 mm from its authored result). The shapes are transferred adding them.
-                targetBasis = state.targetBasis = laidOnto;
-                bvhTarget = state.targetBvh = laidIndex;
-                targetBindings = state.chainedTargetBindings = Chained(state, bindings, firstSnap, targetBasis, bvhTarget);
-                ShownAtZero(state);
-                shownMotion = null;
-                state.Report.Info("followed-shapes-zero", "Fitted by the different-base passes: the shapes it follows are fitted at zero and added by its own shapes.");
-            }
-            SetBackgroundProgress(state, 0.4f, "Computing the deformation");
-            primaryGroupDeltas = new Vector3[groupCount];
-            Parallel.For(0, groupCount, g =>
-            {
-                if (!bindings[g].valid || !targetBindings[g].valid) { primaryGroupDeltas[g] = Vector3.zero; return; }
-                var cpA = bindings[g].point;
-                var cpB = targetBindings[g].point;
-                Vector3 d;
-                if (settings.offsetMode == OffsetMode.RotateWithNormal)
-                {
-                    var p = asset.worldVertices[asset.groupRep[g]];
-                    var nA = firstSnap.FaceNormal(bindings[g].triangle);
-                    var nB = targetBasis.FaceNormal(targetBindings[g].triangle);
-                    var turn = state.registration != null ? state.registration.Turn(bindings[g].triangle) : Quaternion.FromToRotation(nA, nB);
-                    d = cpB + turn * (p - cpA) - p;
-                }
-                else
-                {
-                    d = cpB - cpA;
-                }
-                primaryGroupDeltas[g] = d * falloff[g];
-            });
-            DeltaField.Smooth(primaryGroupDeltas, asset.groupAdjacency,
-                settings.primarySmoothingIterations, settings.primarySmoothingStrength);
-            ApplyUpperBodyHemDamping(primaryGroupDeltas, state.upperBodyHemWeights, settings);
-            state.primaryRawLocalDeltas = ToLocalDeltas(state, primaryGroupDeltas, true);
-
-            var steps = new StepTimer();
-            var clearanceStats = ReFitClearanceCorrection.Apply(
-                asset,
-                targetBasis,
-                targetBindings,
-                clearanceProfile,
-                null,
-                primaryGroupDeltas,
-                null,
-                falloff,
-                settings,
-                BuildClearanceContext(state, targetBasis, targetBindings, false));
-            steps.Lap("clearance");
-            AddClearanceStats(state, clearanceStats, "primary refit");
-            state.tubes.Apply(asset, targetBasis, bvhTarget, null, null, primaryGroupDeltas, settings, state.Report, "primary refit");
-            steps.Lap("tubes");
-
-            if (settings.coverDifferentBaseBody && settings.madeForAnotherBody && !state.madeForAnother)
-            {
-                // The cloth fit (which decides it otherwise) did not run or fell back: the caller's word decides, so its
-                // pieces follow the fabric the coverage moves and its sleeves and legs cover the limbs that came through.
-                state.madeForAnother = true;
-                state.Report.Info("made-for-another-covered", "Made for another body and resized onto this one: fitted by the different-base passes, " +
-                                                       "its pieces carried with the fabric and its limbs covered.");
-            }
-            CoverBody(state, firstSnap, firstBvh, bvhTarget, primaryGroupDeltas, steps);
-            state.Report.Info("deformation-timing", "The fit: " + steps);
-            CoverLayers(state, primaryGroupDeltas);
-            state.primaryLocalDeltas = ToLocalDeltas(state, Declip(state, primaryGroupDeltas, bindings, firstSnap, firstBvh, bvhTarget), true);
-            if (settings.recalculateNormalDeltas)
-                (state.primaryNormalDeltas, state.primaryTangentDeltas) = SurfaceDeltas(asset, state.primaryLocalDeltas, null);
-
-            transferBindings = BindRefittedAssetToTarget(state, bvhTarget, primaryGroupDeltas, targetBindings);
-            // Fitted at zero on the target without the shown shapes: the correspondence is the one onto it.
-            c.targetBindings = targetBindings;
-            c.shownMotion = shownMotion;
-            return new FitResult { primaryGroupDeltas = primaryGroupDeltas, transferBindings = transferBindings };
-        }
-
-        // Shapes added to clothing already on the target: the earlier fit (as saved) is the primary motion, if any.
-        private static FitResult FitShapesOnly(State state, Correspondence c)
-        {
-            var settings = state.settings;
-            var asset = state.asset;
-            var targetBasis = state.targetBasis;
-            var bvhTarget = state.targetBvh;
-            var targetBindings = c.targetBindings;
-            var metadataTransferBindings = c.metadataTransferBindings;
-            Vector3[] primaryGroupDeltas = null;
-            var transferBindings = targetBindings;
-            if (state.targetSpaceBaseGroupDeltas != null)
-            {
-                primaryGroupDeltas = state.targetSpaceBaseGroupDeltas;
-                transferBindings = metadataTransferBindings ?? targetBindings;
-                // Shapes added to a fit draped over the target drape like the fit's own: the skin the fit covers stays covered.
-                if (settings.coverDifferentBaseBody && settings.enableClearanceCorrection && state.shapes.Count > 0)
-                    state.drape = new ReFitDrape(asset, primaryGroupDeltas, targetBasis, bvhTarget, targetBasis, state.targetTriRegions,
-                        state.assetGroupRegions, state.tubes.groups, null, state.madeForAnother ? state.sourceLimbRegions : null);
-            }
-            return new FitResult { primaryGroupDeltas = primaryGroupDeltas, transferBindings = transferBindings };
-        }
-
-        // The generated metadata of a mesh refit, and the coverage the frames drape with.
-        private static void FinishFit(State state, Correspondence c, FitResult fit)
-        {
-            var settings = state.settings;
-            var asset = state.asset;
-            var targetBasis = state.targetBasis;
-            var transferBindings = fit.transferBindings;
-            var falloff = c.falloff;
-            var clearanceProfile = c.clearanceProfile;
-            var primaryGroupDeltas = fit.primaryGroupDeltas;
-            if (state.wantMesh)
-                state.comp.generatedMetadata = BuildGeneratedMetadata(
-                    state,
-                    targetBasis,
-                    transferBindings,
-                    falloff,
-                    clearanceProfile,
-                    primaryGroupDeltas);
-
-            fit.coverage = state.shapes.Count > 0 && state.clothFit == null
-                ? ReFitSurfaceCoverage.Build(asset, targetBasis, primaryGroupDeltas,
-                    state.assetGroupRegions, state.tubes.groups, settings, state.targetTriRegions, hidden: state.hiddenGroups,
-                    carryPieces: state.madeForAnother) : null;
-            fit.layerCoverage = new List<ReFitSurfaceCoverage>();
-            for (int layer = 0; layer < state.coverageLayers.Count; layer++)
-                fit.layerCoverage.Add(ReFitSurfaceCoverage.Build(asset, state.coverageLayers[layer], primaryGroupDeltas,
-                    state.assetGroupRegions, state.tubes.groups, settings, authored: state.coverageLayersAuthored[layer],
-                    innerGarment: state.coverageLayerNames[layer], carryPieces: state.madeForAnother));
+            float under = AuthoredUnder(state.asset, c.bindings, c.firstSnap);
+            state.madeForAnother = state.settings.madeForAnotherBody || under > MadeForAnotherShare;
+            state.Report.Info("cloth-fit-covered", $"{under * 100f:0.0} % of the clothing near the skin lay more than {MadeForAnotherDepth * 1000f:0} mm " +
+                "under the body it is fitted from: made for " + (state.madeForAnother ? "another body, it goes around this one first." : "it, the fit keeps it as made."));
         }
 
         // What a frame worker reads of the fit (read only, shared by the frames).
@@ -1593,20 +1184,12 @@ namespace Orbiters.ReFit
         {
             public ReFitSettings settings;
             public MeshSnapshot asset, targetBasis;
-            public MeshBvh bvhTarget;
-            public int groupCount, vertexCount, bodyVerts;
+            public int vertexCount, bodyVerts;
             public float[] falloff;
-            public ReFitClearanceCorrection.Profile clearanceProfile;
-            public Vector3[] primaryGroupDeltas;
-            public SurfaceBinding[] transferBindings;
-            public ReFitSurfaceCoverage coverage;
             public List<ReFitSurfaceCoverage> layerCoverage;
             public Vector3 garmentMin, garmentMax;
             public float frameReach;
             public WeldedNormalsCache normals;
-            public Lazy<DetachedCoherence> detachedCoherence;
-            // The clearance pass's context, from the transfer bindings: the same for every frame (read only).
-            public ReFitClearanceCorrection.Context clearanceContext;
         }
 
         // Every frame of every requested shape, transferred on its own, at most shapeWorkers at once.
@@ -1626,14 +1209,9 @@ namespace Orbiters.ReFit
             float frameReach = FrameReach(settings);
             var inputs = new FrameInputs
             {
-                settings = settings, asset = asset, targetBasis = targetBasis, bvhTarget = state.targetBvh, groupCount = asset.GroupCount,
-                vertexCount = asset.localVertices.Length, bodyVerts = bodyVerts, falloff = c.falloff, clearanceProfile = c.clearanceProfile,
-                primaryGroupDeltas = primaryGroupDeltas, transferBindings = fit.transferBindings, coverage = fit.coverage,
-                layerCoverage = fit.layerCoverage, garmentMin = garmentMin, garmentMax = garmentMax, frameReach = frameReach,
+                settings = settings, asset = asset, targetBasis = targetBasis, vertexCount = asset.localVertices.Length,
+                bodyVerts = bodyVerts, falloff = c.falloff, layerCoverage = fit.layerCoverage, garmentMin = garmentMin, garmentMax = garmentMax, frameReach = frameReach,
                 normals = new WeldedNormalsCache(asset, state.primaryLocalDeltas),
-                // Built by the first frame that needs it, then shared (thread safe).
-                detachedCoherence = new Lazy<DetachedCoherence>(() => DetachedCoherence.Prepare(state, primaryGroupDeltas, asset.GroupCount)),
-                clearanceContext = BuildClearanceContext(state, targetBasis, fit.transferBindings, true),
             };
             SetBackgroundProgress(state, 0.5f, $"Transferring blendshapes: 0/{work.Length}");
             // Frames own their arrays. Shared snapshots, BVHs and coverage supports are read-only.
@@ -1660,18 +1238,7 @@ namespace Orbiters.ReFit
                 }
             });
             // Merge diagnostics in input order, independent of worker completion order.
-            foreach (var output in outputs)
-            {
-                state.Report.messages.AddRange(output.report.messages);
-                if (output.clearanceCorrectionStats != null)
-                {
-                    if (state.comp.clearanceCorrectionStats == null)
-                        state.comp.clearanceCorrectionStats = new ReFitClearanceCorrectionStats();
-                    state.comp.clearanceCorrectionStats.Add(output.clearanceCorrectionStats);
-                }
-                if (output.transferredIslandPropagationDebug != null)
-                    state.comp.transferredIslandPropagationDebug = output.transferredIslandPropagationDebug;
-            }
+            foreach (var output in outputs) state.Report.messages.AddRange(output.report.messages);
             GiveBackShown(state);
             GiveBackShownToRest(state);
         }
@@ -1682,13 +1249,8 @@ namespace Orbiters.ReFit
             var settings = inputs.settings;
             var asset = inputs.asset;
             var targetBasis = inputs.targetBasis;
-            var bvhTarget = inputs.bvhTarget;
-            int groupCount = inputs.groupCount, vertexCount = inputs.vertexCount, bodyVerts = inputs.bodyVerts;
+            int vertexCount = inputs.vertexCount, bodyVerts = inputs.bodyVerts;
             var falloff = inputs.falloff;
-            var clearanceProfile = inputs.clearanceProfile;
-            var primaryGroupDeltas = inputs.primaryGroupDeltas;
-            var transferBindings = inputs.transferBindings;
-            var coverage = inputs.coverage;
             var layerCoverage = inputs.layerCoverage;
             var garmentMin = inputs.garmentMin;
             var garmentMax = inputs.garmentMax;
@@ -1706,10 +1268,8 @@ namespace Orbiters.ReFit
             if (!FrameReaches(targetBasis, worldShapeDelta, worker.coverageLayers, frame.layerDeltas, garmentMin, garmentMax, frameReach))
             {
                 // A viseme under trousers: nothing the frame moves is within reach of any stage, so the clothing stays
-                // as fitted (exactly: no fabric point takes a motion, and the passes are not asked to re-correct what the
-                // fit left once per shape).
-                frame.rawLocalDeltas = new Vector3[vertexCount];
-                frame.localDeltas = frame.rawLocalDeltas;
+                // as fitted (exactly: no fabric point takes a motion).
+                frame.localDeltas = new Vector3[vertexCount];
                 if (settings.recalculateNormalDeltas)
                 {
                     frame.normalDeltas = new Vector3[vertexCount];
@@ -1720,9 +1280,13 @@ namespace Orbiters.ReFit
                                                          $"{frameReach * 100f:0} cm of the clothing: it stays as fitted.");
                 return;
             }
-            if (worker.clothFit != null)
+            frame.localDeltas = FindCachedTransferredLocalDeltas(worker.targetSpaceMetadata, shape.sourceName, vertexCount, frame.identity,
+                worker.settingsIdentity);
+            if (frame.localDeltas != null)
+                worker.Report.Info("target-space-cached-transferred-shape", $"Reused the previously generated transfer for '{shape.sourceName}'.");
+            else
             {
-                // Draped over the shaped body from the fitted clothing, like the fit.
+                // Draped over the shaped body from the clothing on the target, like the fit.
                 var draped = worker.clothFit.Shape(targetBasis, worldShapeDelta, falloff, worker.Report, shape.sourceName,
                     settings.transferredBlendshapeSmoothingIterations, settings.transferredBlendshapeSmoothingStrength);
                 if (layerCoverage.Count > 0)
@@ -1730,89 +1294,14 @@ namespace Orbiters.ReFit
                     // Over the garments worn under it as they take the shape too.
                     var drapedRaw = (Vector3[])draped.Clone();
                     for (int layer = 0; layer < layerCoverage.Count; layer++)
-                        layerCoverage[layer]?.Apply(worker.coverageLayers[layer], frame.layerDeltas[layer], draped, drapedRaw, settings,
+                        layerCoverage[layer]?.Apply(worker.coverageLayers[layer], frame.layerDeltas[layer], draped, drapedRaw,
                             worker.Report, shape.sourceName);
-                    ReFitSurfaceCoverage.KeepUnderCovers(asset, primaryGroupDeltas, draped, worker.hiddenCovers, worker.coverageLayers, frame.layerDeltas);
                 }
-                frame.rawLocalDeltas = PerFrame(ToLocalDeltas(worker, draped, false), motion);
-                frame.localDeltas = frame.rawLocalDeltas;
-                if (settings.recalculateNormalDeltas)
-                    (frame.normalDeltas, frame.tangentDeltas) = SurfaceDeltas(asset, frame.localDeltas, FrameBase(worker.primaryLocalDeltas, frame.localDeltas, shape.shown), inputs.normals);
-                frame.deltas = null;
-                return;
+                frame.localDeltas = PerFrame(ToLocalDeltas(worker, draped, false), motion);
             }
-
-            var groupDeltas = new Vector3[groupCount];
-            Parallel.For(0, groupCount, g =>
-            {
-                if (!transferBindings[g].valid) { groupDeltas[g] = Vector3.zero; return; }
-                int t = transferBindings[g].triangle * 3;
-                var bary = transferBindings[g].bary;
-                var d = worldShapeDelta[targetBasis.triangles[t]] * bary.x
-                      + worldShapeDelta[targetBasis.triangles[t + 1]] * bary.y
-                      + worldShapeDelta[targetBasis.triangles[t + 2]] * bary.z;
-                groupDeltas[g] = d * falloff[g];
-            });
-            DeltaField.Smooth(groupDeltas, asset.groupAdjacency,
-                settings.transferredBlendshapeSmoothingIterations,
-                settings.transferredBlendshapeSmoothingStrength);
-            // Hem restraint stabilizes source-to-target proportion fitting. An asset already
-            // on the target must receive the complete authored shape displacement instead.
-            if (!worker.sourceIsTarget)
-                ApplyUpperBodyHemDamping(groupDeltas, worker.upperBodyHemWeights, settings);
-            ApplyDetachedTransferredComponentCoherence(worker, inputs.detachedCoherence, groupDeltas, shape.sourceName);
-            frame.rawLocalDeltas = PerFrame(ToLocalDeltas(worker, groupDeltas, false), motion);
-
-            var cachedLocalDeltas = FindCachedTransferredLocalDeltas(
-                worker.targetSpaceMetadata,
-                shape.sourceName,
-                vertexCount, frame.identity, worker.settingsIdentity);
-            if (cachedLocalDeltas != null)
-            {
-                frame.localDeltas = cachedLocalDeltas;
-                worker.Report.Info("target-space-cached-transferred-shape",
-                    $"Reused the previously generated tightness-corrected transfer for '{shape.sourceName}'.");
-                if (settings.recalculateNormalDeltas)
-                    (frame.normalDeltas, frame.tangentDeltas) = SurfaceDeltas(asset, frame.localDeltas, FrameBase(worker.primaryLocalDeltas, frame.localDeltas, shape.shown), inputs.normals);
-                frame.deltas = null;
-                return;
-            }
-
-            var steps = new StepTimer();
-            var coverageRawDeltas = coverage != null ? (Vector3[])groupDeltas.Clone() : null;
-            var clearanceStats = ReFitClearanceCorrection.Apply(
-                asset,
-                targetBasis,
-                transferBindings,
-                clearanceProfile,
-                primaryGroupDeltas,
-                groupDeltas,
-                worldShapeDelta,
-                falloff,
-                settings,
-                inputs.clearanceContext);
-            steps.Lap("clearance");
-            AddClearanceStats(worker, clearanceStats, $"transferred '{shape.sourceName}'");
-            worker.tubes.Apply(asset, targetBasis, bvhTarget, worldShapeDelta, primaryGroupDeltas, groupDeltas,
-                settings, worker.Report, $"transferred '{shape.sourceName}'");
-            steps.Lap("tubes");
-            coverage?.Apply(targetBasis, worldShapeDelta, groupDeltas, coverageRawDeltas, settings, worker.Report, shape.sourceName);
-            steps.Lap("coverage");
-            // The drape knows only the body: the layers' coverage and the covers come after it and keep the layer order.
-            worker.drape?.Apply(targetBasis, worldShapeDelta, primaryGroupDeltas, groupDeltas, worker.Report, shape.sourceName,
-                worker.cancellationToken);
-            steps.Lap("drape");
-            for (int layer = 0; layer < layerCoverage.Count; layer++)
-                layerCoverage[layer]?.Apply(worker.coverageLayers[layer], frame.layerDeltas[layer], groupDeltas,
-                    coverageRawDeltas ?? (Vector3[])groupDeltas.Clone(), settings, worker.Report, shape.sourceName);
-            ReFitSurfaceCoverage.KeepUnderCovers(asset, primaryGroupDeltas, groupDeltas, worker.hiddenCovers, worker.coverageLayers, frame.layerDeltas);
-            steps.Lap("layers");
-            worker.Report.Info("deformation-timing", $"'{shape.sourceName}': " + steps);
-
-            frame.localDeltas = PerFrame(ToLocalDeltas(worker, groupDeltas, false), motion);
             if (settings.recalculateNormalDeltas)
                 (frame.normalDeltas, frame.tangentDeltas) = SurfaceDeltas(asset, frame.localDeltas, FrameBase(worker.primaryLocalDeltas, frame.localDeltas, shape.shown), inputs.normals);
-            frame.deltas = null; // free
+            frame.deltas = null;
         }
 
         // The clothing's skin weights from the bodies' (armature replaced).
@@ -1861,16 +1350,12 @@ namespace Orbiters.ReFit
                 : RemapAllOriginal(asset, state.assetBoneToNew);
         }
 
-        // How far from the clothing a stage of a shape frame can look at the body, with room to spare. The farthest is the
-        // drape: from skin within its 0.2 m reach of the fabric, a way into the body twice as long (0.6 m from the fabric);
-        // then the bindings (twice maxProjectionDistance, 0.5 m by default, through which a frame moves each group) and the
-        // clearance guard's range. The cloth fit's motion samples (0.15 m), the coverage (0.2 m) and the tubes
-        // (maxProjectionDistance) reach less. Smoothing spreads only motion some group took directly, so it adds nothing.
+        // How far from the clothing a stage of a shape frame can look at the body, with room to spare: the bindings (twice
+        // maxProjectionDistance, 0.5 m by default). The motion samples (0.15 m), the contacts and the coverage of the garments worn
+        // under it (0.2 m) reach less.
         private const float FrameReachLeast = .6f;
 
-        private static float FrameReach(ReFitSettings settings) => Mathf.Max(FrameReachLeast,
-            Mathf.Max(settings.maxProjectionDistance * 2f, settings.clearanceMaxInwardCorrection + settings.clearanceMaxOutwardCorrection +
-                                                            settings.clearanceMinimumSafetyDistance + .02f)) + .05f;
+        private static float FrameReach(ReFitSettings settings) => Mathf.Max(FrameReachLeast, settings.maxProjectionDistance * 2f) + .05f;
 
         // The bounds of the clothing's welded groups as authored and as fitted.
         private static void GarmentBounds(MeshSnapshot asset, Vector3[] fit, out Vector3 min, out Vector3 max)
@@ -1923,75 +1408,16 @@ namespace Orbiters.ReFit
             bool Moves(Vector3 d) => d.x != 0f || d.y != 0f || d.z != 0f;
         }
 
-        // Where the time of a deformation goes, step by step (diagnostics).
-        // Clothing fitted across bases covers the target: pushed out of its body where it lies under it, then draped over the
-        // skin still showing through. The garments worn under it come after (CoverLayers): the drape knows only the body.
-        /// <summary>Debug: the clothing's group deltas after each step covering the target, on that target (tests only).</summary>
-        internal static Action<string, MeshSnapshot, MeshSnapshot, Vector3[]> CoverStepCaptured;
-
-        private static void CoverBody(State state, MeshSnapshot firstSnap, MeshBvh firstBvh, MeshBvh bvhTarget, Vector3[] primaryGroupDeltas,
-            StepTimer steps)
-        {
-            CoverStepCaptured?.Invoke("before", state.asset, state.targetBasis, primaryGroupDeltas);
-            var settings = state.settings;
-            var asset = state.asset;
-            var targetBasis = state.targetBasis;
-            if (settings.coverDifferentBaseBody && settings.coverageKeepsLayerOrder)
-            {
-                state.hiddenCovers = new ReFitSurfaceCoverage.Cover?[asset.GroupCount];
-                state.hiddenGroups = ReFitSurfaceCoverage.HiddenGroups(asset, targetBasis, bvhTarget, AuthoredLayers(state), null, state.hiddenCovers);
-                steps.Lap("hidden layers");
-            }
-            ReFitSurfaceCoverage.RepairPrimary(asset, targetBasis, primaryGroupDeltas,
-                state.assetGroupRegions, state.tubes.groups, settings, state.Report, state.targetTriRegions, hidden: state.hiddenGroups,
-                carryPieces: state.madeForAnother, fitted: state.clothFit != null, legs: state.targetLegShares);
-            steps.Lap("coverage");
-            CoverStepCaptured?.Invoke("coverage", asset, targetBasis, primaryGroupDeltas);
-            if (!settings.coverDifferentBaseBody || !settings.enableClearanceCorrection) return;
-            SetBackgroundProgress(state, 0.42f, "Draping the clothing over the body");
-            state.drape = new ReFitDrape(asset, null, firstSnap, firstBvh, targetBasis, state.targetTriRegions, state.assetGroupRegions, state.tubes.groups,
-                state.hiddenGroups, state.madeForAnother ? state.sourceLimbRegions : null);
-            steps.Lap("drape setup");
-            state.drape.Apply(targetBasis, null, null, primaryGroupDeltas, state.Report, "different-base coverage", state.cancellationToken,
-                t => state.backgroundProgress = 0.42f + 0.06f * t);
-            steps.Lap("drape");
-            CoverStepCaptured?.Invoke("drape", asset, targetBasis, primaryGroupDeltas);
-        }
-
         // Over the garments worn under the clothing, in their authored order: the last word on the layers.
         private static void CoverLayers(State state, Vector3[] primaryGroupDeltas)
         {
             for (int layer = 0; layer < state.coverageLayers.Count; layer++)
                 ReFitSurfaceCoverage.RepairPrimary(state.asset, state.coverageLayers[layer], primaryGroupDeltas,
-                    state.assetGroupRegions, state.tubes.groups, state.settings, state.Report, null, state.coverageLayersAuthored[layer],
-                    innerGarment: state.coverageLayerNames[layer], carryPieces: state.madeForAnother,
-                    fitted: state.clothFit != null);
-            if (state.coverageLayers.Count > 0) CoverStepCaptured?.Invoke("layers", state.asset, state.targetBasis, primaryGroupDeltas);
+                    state.assetGroupRegions, state.tubes.groups, state.Report, state.coverageLayersAuthored[layer], state.coverageLayerNames[layer], CarriesPieces(state));
         }
 
-        // "Fix clipping" (settings.declipAfterFit): what the fit left inside the target's body, or closer to it than the room asked,
-        // is pushed out along the body's distance field and smoothed over the fabric (ReFitDeclip). Clothing made for the body it
-        // is fitted from keeps what lay under that body as made (a strap pressing in): only what the fit added is fixed. The fixed
-        // deltas are the rest mesh's only: the shapes, their coverage and the saved binding keep the fit as it was, so each shape
-        // moves the clothing as without the fix, from a rest that only moved out (draped from the fixed fit instead, the latex
-        // corset clipped more under its shapes: 219 -> 293). Returns the fixed copy, or the deltas themselves when off.
-        private static Vector3[] Declip(State state, Vector3[] primaryGroupDeltas, SurfaceBinding[] bindings, MeshSnapshot madeOn, MeshBvh madeOnIndex,
-            MeshBvh bvhTarget)
-        {
-            var settings = state.settings;
-            if (!settings.declipAfterFit || primaryGroupDeltas == null) return primaryGroupDeltas;
-            primaryGroupDeltas = (Vector3[])primaryGroupDeltas.Clone();
-            SetBackgroundProgress(state, 0.48f, "Fixing clipping");
-            float room = Mathf.Max(0f, settings.declipRoomMm) * 0.001f;
-            bool keepAuthored = !state.madeForAnother && !settings.madeForAnotherBody;
-            var rooms = ReFitDeclip.Rooms(state.asset, bindings, madeOn, room, keepAuthored);
-            var centreRooms = ReFitDeclip.CentreRooms(state.asset, madeOn, madeOnIndex, room, keepAuthored);
-            var result = ReFitDeclip.Apply(state.asset, primaryGroupDeltas, state.targetBasis, bvhTarget, rooms, centreRooms,
-                ReFitDeclip.DefaultIterations, state.cancellationToken);
-            state.Report.Info("declip", result.ToString());
-            CoverStepCaptured?.Invoke("declip", state.asset, state.targetBasis, primaryGroupDeltas);
-            return primaryGroupDeltas;
-        }
+        // Clothing kept in its authored order, or made for another body, takes its separate pieces along where the garments under it move it.
+        private static bool CarriesPieces(State state) => state.settings.coverageKeepsLayerOrder || state.madeForAnother;
 
         // Clothing lying under the skin it is fitted from by more than this, over more than this share of it near the skin, was
         // made for another body (see AuthoredUnder).
@@ -2089,1147 +1515,6 @@ namespace Orbiters.ReFit
                 normalDot = Vector3.Dot(registration.Turn(source.triangle) * registration.source.FaceNormal(source.triangle), normal)
             };
             return true;
-        }
-
-        // What may cover the asset: refitted layers where they are now (outside the body only), the others as authored (a
-        // refit only moves them outward, so what they cover stays covered).
-        private static List<(MeshSnapshot surface, bool refitted)> AuthoredLayers(State state)
-        {
-            var layers = new List<(MeshSnapshot, bool)>();
-            for (int i = 0; i < state.coverageLayers.Count; i++)
-                layers.Add((state.coverageLayers[i], state.coverageLayersRefitted[i]));
-            return layers;
-        }
-
-        private static void AddClearanceStats(State state, ReFitClearanceCorrectionStats stats, string label)
-        {
-            if (state == null || stats == null || !stats.HasCorrections)
-                return;
-
-            if (state.comp.clearanceCorrectionStats == null)
-                state.comp.clearanceCorrectionStats = new ReFitClearanceCorrectionStats();
-            state.comp.clearanceCorrectionStats.Add(stats);
-            if (stats.islandPropagationDebug != null)
-            {
-                if (!string.IsNullOrEmpty(label) && label.StartsWith("primary", StringComparison.OrdinalIgnoreCase))
-                    state.comp.primaryIslandPropagationDebug = stats.islandPropagationDebug;
-                else
-                    state.comp.transferredIslandPropagationDebug = stats.islandPropagationDebug;
-            }
-            state.Report?.Info("clearance-correction", stats.Summary(label));
-        }
-
-        private static ReFitClearanceCorrection.Context BuildClearanceContext(
-            State state,
-            MeshSnapshot targetBody,
-            SurfaceBinding[] bindings,
-            bool transferredBlendshape)
-        {
-            return new ReFitClearanceCorrection.Context
-            {
-                measureFinalPenetration = state.settings.captureProjectionDebug,
-                transferredBlendshape = transferredBlendshape,
-                assetGroupRegions = state.assetGroupRegions,
-                targetTriangleRegions = state.targetTriRegions,
-                referenceNormals = BuildBindingNormals(targetBody, bindings, state.asset.GroupCount),
-                bindingRelaxed = BuildBindingRelaxed(bindings, state.asset.GroupCount),
-                bindingNormalDots = BuildBindingNormalDots(bindings, state.asset.GroupCount),
-                openBoundaryWeights = state.openBoundaryWeights,
-                upperBodyHemWeights = state.upperBodyHemWeights
-            };
-        }
-
-        private static Vector3[] BuildBindingNormals(MeshSnapshot body, SurfaceBinding[] bindings, int groupCount)
-        {
-            if (body == null || bindings == null)
-                return null;
-
-            var normals = new Vector3[groupCount];
-            int count = Mathf.Min(groupCount, bindings.Length);
-            for (int g = 0; g < count; g++)
-            {
-                if (!bindings[g].valid)
-                    continue;
-                normals[g] = body.BaryNormal(bindings[g].triangle, bindings[g].bary);
-            }
-            return normals;
-        }
-
-        private static bool[] BuildBindingRelaxed(SurfaceBinding[] bindings, int groupCount)
-        {
-            if (bindings == null)
-                return null;
-
-            var relaxed = new bool[groupCount];
-            int count = Mathf.Min(groupCount, bindings.Length);
-            for (int g = 0; g < count; g++)
-                relaxed[g] = bindings[g].valid && bindings[g].usedRelaxedFallback;
-            return relaxed;
-        }
-
-        private static float[] BuildBindingNormalDots(SurfaceBinding[] bindings, int groupCount)
-        {
-            if (bindings == null)
-                return null;
-
-            var dots = new float[groupCount];
-            int count = Mathf.Min(groupCount, bindings.Length);
-            for (int g = 0; g < count; g++)
-                dots[g] = bindings[g].valid ? bindings[g].normalDot : 0f;
-            return dots;
-        }
-
-        private static float[] BuildOpenBoundaryWeights(MeshSnapshot asset)
-        {
-            if (asset == null || asset.triangles == null || asset.groupOfVertex == null ||
-                asset.groupAdjacency == null || asset.GroupCount == 0)
-                return null;
-
-            var edgeCounts = new Dictionary<ulong, int>();
-            for (int t = 0; t + 2 < asset.triangles.Length; t += 3)
-            {
-                AddVertexEdge(edgeCounts, asset.triangles[t], asset.triangles[t + 1]);
-                AddVertexEdge(edgeCounts, asset.triangles[t + 1], asset.triangles[t + 2]);
-                AddVertexEdge(edgeCounts, asset.triangles[t + 2], asset.triangles[t]);
-            }
-
-            var weights = new float[asset.GroupCount];
-            var exact = new bool[asset.GroupCount];
-            foreach (var entry in edgeCounts)
-            {
-                if (entry.Value != 1)
-                    continue;
-
-                int a = (int)(entry.Key >> 32);
-                int b = (int)(entry.Key & 0xffffffff);
-                MarkBoundaryVertex(asset, a, weights, exact);
-                MarkBoundaryVertex(asset, b, weights, exact);
-            }
-
-            bool any = false;
-            for (int g = 0; g < exact.Length; g++)
-            {
-                if (!exact[g])
-                    continue;
-
-                any = true;
-                var neighbors = asset.groupAdjacency[g];
-                for (int n = 0; n < neighbors.Count; n++)
-                {
-                    int neighbor = neighbors[n];
-                    if (neighbor >= 0 && neighbor < weights.Length && weights[neighbor] < 0.65f)
-                        weights[neighbor] = 0.65f;
-                }
-            }
-
-            for (int g = 0; g < exact.Length; g++)
-            {
-                if (!exact[g])
-                    continue;
-
-                var neighbors = asset.groupAdjacency[g];
-                for (int n = 0; n < neighbors.Count; n++)
-                {
-                    int neighbor = neighbors[n];
-                    if (neighbor < 0 || neighbor >= asset.groupAdjacency.Length)
-                        continue;
-
-                    var secondRing = asset.groupAdjacency[neighbor];
-                    for (int s = 0; s < secondRing.Count; s++)
-                    {
-                        int second = secondRing[s];
-                        if (second >= 0 && second < weights.Length && weights[second] < 0.25f)
-                            weights[second] = 0.25f;
-                    }
-                }
-            }
-
-            return any ? weights : null;
-        }
-
-        private static void AddVertexEdge(Dictionary<ulong, int> edgeCounts, int a, int b)
-        {
-            if (a < 0 || b < 0 || a == b)
-                return;
-            if (a > b)
-            {
-                int tmp = a;
-                a = b;
-                b = tmp;
-            }
-
-            ulong key = ((ulong)(uint)a << 32) | (uint)b;
-            edgeCounts.TryGetValue(key, out int count);
-            edgeCounts[key] = count + 1;
-        }
-
-        private static void MarkBoundaryVertex(MeshSnapshot asset, int vertex, float[] weights, bool[] exact)
-        {
-            if (vertex < 0 || vertex >= asset.groupOfVertex.Length)
-                return;
-
-            int group = asset.groupOfVertex[vertex];
-            if (group < 0 || group >= weights.Length)
-                return;
-
-            weights[group] = 1f;
-            exact[group] = true;
-        }
-
-        private static float[] BuildUpperBodyHemWeights(State state)
-        {
-            if (state == null || state.asset == null || !state.assetIsLikelyUpperBodyGarment)
-                return null;
-
-            var asset = state.asset;
-            if (asset.worldVertices == null || asset.groupRep == null || asset.GroupCount == 0)
-                return null;
-
-            float minY = float.PositiveInfinity;
-            float maxY = float.NegativeInfinity;
-            for (int g = 0; g < asset.GroupCount; g++)
-            {
-                int vertex = asset.groupRep[g];
-                float y = asset.worldVertices[vertex].y;
-                minY = Mathf.Min(minY, y);
-                maxY = Mathf.Max(maxY, y);
-            }
-
-            float height = maxY - minY;
-            if (height <= 1e-4f)
-                return null;
-
-            float full = minY + height * 0.22f;
-            float fade = minY + height * 0.52f;
-            var weights = new float[asset.GroupCount];
-            int active = 0;
-            for (int g = 0; g < asset.GroupCount; g++)
-            {
-                var region = state.assetGroupRegions != null && g < state.assetGroupRegions.Length
-                    ? state.assetGroupRegions[g]
-                    : BodyRegion.Unknown;
-                if (region == BodyRegion.LeftArm || region == BodyRegion.RightArm || region == BodyRegion.Head)
-                    continue;
-
-                int vertex = asset.groupRep[g];
-                float y = asset.worldVertices[vertex].y;
-                float weight = 1f - Smooth01(full, fade, y);
-                if (weight <= 1e-4f)
-                    continue;
-
-                weights[g] = weight;
-                active++;
-            }
-
-            return active > 0 ? weights : null;
-        }
-
-        private static void ApplyUpperBodyHemDamping(Vector3[] deltas, float[] hemWeights, ReFitSettings settings)
-        {
-            if (deltas == null || hemWeights == null || settings == null)
-                return;
-
-            float scale = Mathf.Clamp01(settings.upperBodyGarmentHemFollowScale);
-            int count = Mathf.Min(deltas.Length, hemWeights.Length);
-            for (int g = 0; g < count; g++)
-            {
-                float weight = Mathf.Clamp01(hemWeights[g]);
-                if (weight <= 0f)
-                    continue;
-                deltas[g] *= Mathf.Lerp(1f, scale, weight);
-            }
-        }
-
-        private static bool IsLikelyUpperBodyGarment(SkinnedMeshRenderer renderer)
-        {
-            if (renderer == null)
-                return false;
-
-            string name = ReFitUtility.NormalizeName(renderer.name + " " + renderer.sharedMesh?.name);
-            string[] negative =
-            {
-                "pants", "shorts", "trouser", "skirt", "legging", "sock", "shoe", "boot", "glove"
-            };
-            for (int i = 0; i < negative.Length; i++)
-                if (name.Contains(negative[i]))
-                    return false;
-
-            string[] positive =
-            {
-                "hoodie", "hood", "sweatshirt", "shirt", "tshirt", "jacket", "coat",
-                "sweater", "vest", "top", "pullover", "tanktop", "crop"
-            };
-            for (int i = 0; i < positive.Length; i++)
-                if (name.Contains(positive[i]))
-                    return true;
-
-            return false;
-        }
-
-        private static float Smooth01(float start, float end, float value)
-        {
-            if (Mathf.Abs(end - start) <= 1e-6f)
-                return value >= end ? 1f : 0f;
-            float t = Mathf.Clamp01((value - start) / (end - start));
-            return t * t * (3f - 2f * t);
-        }
-
-        /// <summary>
-        /// What the detached-component coherence derives from the clothing and its fit alone, the same for every frame of a
-        /// transfer: the components, their groups, reference positions and bounds, the donor surface and the clusters.
-        /// Read only once built.
-        /// </summary>
-        private sealed class DetachedCoherence
-        {
-            public int groupCount;
-            public int[] componentByGroup, componentSizes;
-            public List<int>[] componentGroups;
-            public Vector3[] reference;
-            public DetachedSurfaceSupport surfaceSupport;
-            public List<List<int>> clusters;
-
-            /// <summary>The setup for clothing of <paramref name="groupCount"/> groups fitted by <paramref name="primaryGroupDeltas"/>, or null when nothing can be stabilized.</summary>
-            public static DetachedCoherence Prepare(State state, Vector3[] primaryGroupDeltas, int groupCount)
-            {
-                var asset = state.asset;
-                var settings = state.settings;
-                var componentByGroup = BuildDetachedComponentMap(asset, groupCount, out var componentSizes, out int largestComponentSize);
-                if (componentByGroup == null || componentSizes == null || componentSizes.Length <= 1 || largestComponentSize <= 0)
-                    return null;
-
-                int receiverSizeLimit = Mathf.Max(64, Mathf.RoundToInt(largestComponentSize * 0.25f));
-                var componentGroups = BuildComponentGroupLists(componentByGroup, componentSizes, groupCount);
-                var reference = BuildDetachedCoherenceReferencePositions(asset, primaryGroupDeltas, groupCount);
-                var componentBounds = BuildComponentBounds(componentGroups, reference);
-                var surfaceSupport = BuildDetachedSurfaceSupport(state, reference, componentByGroup, componentSizes, groupCount);
-                var eligibleComponents = new bool[componentSizes.Length];
-                for (int component = 0; component < componentSizes.Length; component++)
-                {
-                    int size = componentSizes[component];
-                    eligibleComponents[component] = size >= DetachedCoherenceMinGroups &&
-                                                    !state.tubes.groups[componentGroups[component][0]] &&
-                                                    size < largestComponentSize &&
-                                                    size <= receiverSizeLimit &&
-                                                    componentBounds[component].valid;
-                }
-
-                var clusters = BuildDetachedComponentClusters(
-                    eligibleComponents,
-                    componentBounds,
-                    Mathf.Min(DetachedCoherenceMaxClusterDistance, Mathf.Max(0.025f, settings.maxProjectionDistance * 0.2f)));
-                return new DetachedCoherence
-                {
-                    groupCount = groupCount,
-                    componentByGroup = componentByGroup,
-                    componentSizes = componentSizes,
-                    componentGroups = componentGroups,
-                    reference = reference,
-                    surfaceSupport = surfaceSupport,
-                    clusters = clusters,
-                };
-            }
-        }
-
-        /// <param name="setup">The transfer's frame-invariant part (<see cref="DetachedCoherence.Prepare"/>), shared by its frames.</param>
-        private static void ApplyDetachedTransferredComponentCoherence(
-            State state,
-            Lazy<DetachedCoherence> setup,
-            Vector3[] transferredGroupDeltas,
-            string shapeName)
-        {
-            var asset = state.asset;
-            var settings = state.settings;
-            if (asset == null || settings == null || !settings.stabilizeDetachedTransferredComponents ||
-                transferredGroupDeltas == null || asset.groupAdjacency == null || asset.groupRep == null ||
-                asset.worldVertices == null || asset.GroupCount <= 0)
-                return;
-
-            var prepared = setup.Value;
-            if (prepared == null || prepared.groupCount != Mathf.Min(asset.GroupCount, transferredGroupDeltas.Length))
-                return;
-            var componentByGroup = prepared.componentByGroup;
-            var componentSizes = prepared.componentSizes;
-            var componentGroups = prepared.componentGroups;
-            var reference = prepared.reference;
-            var surfaceSupport = prepared.surfaceSupport;
-            var clusters = prepared.clusters;
-
-            int stabilizedClusters = 0;
-            int stabilizedGroups = 0;
-            float beforeMaxEdgeRatio = 1f;
-            float afterMaxEdgeRatio = 1f;
-            float beforeMaxJump = 0f;
-            float afterMaxJump = 0f;
-
-            for (int c = 0; c < clusters.Count; c++)
-            {
-                var cluster = clusters[c];
-                var groups = CollectClusterGroups(cluster, componentGroups);
-                if (groups.Count < DetachedCoherenceMinGroups)
-                    continue;
-
-                var before = MeasureDetachedShapeArtifacts(groups, asset, reference, transferredGroupDeltas);
-                beforeMaxEdgeRatio = Mathf.Max(beforeMaxEdgeRatio, before.maxEdgeRatio);
-                beforeMaxJump = Mathf.Max(beforeMaxJump, before.maxDeltaJump);
-                if (!ShouldStabilizeDetachedCluster(before))
-                    continue;
-
-                var rigidTarget = CoherentDetachedClusterDelta(groups, transferredGroupDeltas, before.maxMotion);
-                if (rigidTarget.magnitude < DetachedCoherenceMinMotion)
-                    continue;
-
-                var targetDeltas = BuildDetachedSurfaceFollowDeltas(
-                    state,
-                    groups,
-                    cluster,
-                    componentByGroup,
-                    componentSizes,
-                    reference,
-                    transferredGroupDeltas,
-                    surfaceSupport,
-                    Mathf.Clamp(settings.maxProjectionDistance * 0.35f, 0.06f, 0.18f),
-                    rigidTarget,
-                    out int supportedGroups);
-
-                if (targetDeltas == null || supportedGroups <= 0)
-                {
-                    targetDeltas = new Vector3[groups.Count];
-                    for (int i = 0; i < targetDeltas.Length; i++)
-                        targetDeltas[i] = rigidTarget;
-                }
-
-                int changed = 0;
-                for (int i = 0; i < groups.Count; i++)
-                {
-                    int g = groups[i];
-                    var target = targetDeltas[i];
-                    if ((transferredGroupDeltas[g] - target).sqrMagnitude <= 1e-10f)
-                        continue;
-
-                    transferredGroupDeltas[g] = target;
-                    changed++;
-                }
-
-                if (changed <= 0)
-                    continue;
-
-                var after = MeasureDetachedShapeArtifacts(groups, asset, reference, transferredGroupDeltas);
-                afterMaxEdgeRatio = Mathf.Max(afterMaxEdgeRatio, after.maxEdgeRatio);
-                afterMaxJump = Mathf.Max(afterMaxJump, after.maxDeltaJump);
-                stabilizedClusters++;
-                stabilizedGroups += changed;
-            }
-
-            if (stabilizedGroups > 0)
-            {
-                state.Report.Info(
-                    "detached-component-coherence",
-                    $"Stabilized {stabilizedGroups} detached transferred groups in {stabilizedClusters} component cluster(s) for '{shapeName}' " +
-                    $"(maxEdgeRatio {beforeMaxEdgeRatio:0.###}->{afterMaxEdgeRatio:0.###}, " +
-                    $"maxDeltaJump {beforeMaxJump * 1000f:0.###}mm->{afterMaxJump * 1000f:0.###}mm).");
-            }
-        }
-
-        private static Vector3[] BuildDetachedCoherenceReferencePositions(
-            MeshSnapshot asset,
-            Vector3[] primaryGroupDeltas,
-            int groupCount)
-        {
-            var reference = new Vector3[groupCount];
-            for (int g = 0; g < groupCount; g++)
-            {
-                int rep = asset.groupRep[g];
-                var primary = primaryGroupDeltas != null && g < primaryGroupDeltas.Length
-                    ? primaryGroupDeltas[g]
-                    : Vector3.zero;
-                reference[g] = asset.worldVertices[rep] + primary;
-            }
-
-            return reference;
-        }
-
-        private static DetachedSurfaceSupport BuildDetachedSurfaceSupport(
-            State state,
-            Vector3[] reference,
-            int[] componentByGroup,
-            int[] componentSizes,
-            int groupCount)
-        {
-            var asset = state != null ? state.asset : null;
-            if (asset == null || reference == null || componentByGroup == null || componentSizes == null ||
-                asset.triangles == null || asset.groupOfVertex == null || groupCount <= 0)
-                return null;
-
-            var donorTriangles = new List<int>();
-            var donorComponents = new List<int>();
-            var donorRegions = new List<BodyRegion>();
-            for (int t = 0; t + 2 < asset.triangles.Length; t += 3)
-            {
-                int ga = GroupForAssetVertex(asset, asset.triangles[t], groupCount);
-                int gb = GroupForAssetVertex(asset, asset.triangles[t + 1], groupCount);
-                int gc = GroupForAssetVertex(asset, asset.triangles[t + 2], groupCount);
-                if (ga < 0 || gb < 0 || gc < 0 || ga == gb || gb == gc || ga == gc)
-                    continue;
-
-                int component = componentByGroup[ga];
-                if (component < 0 || component >= componentSizes.Length ||
-                    componentByGroup[gb] != component ||
-                    componentByGroup[gc] != component)
-                    continue;
-
-                donorTriangles.Add(ga);
-                donorTriangles.Add(gb);
-                donorTriangles.Add(gc);
-                donorComponents.Add(component);
-                donorRegions.Add(DetachedTriangleRegion(state, ga, gb, gc));
-            }
-
-            if (donorTriangles.Count < 3)
-                return null;
-
-            var triangles = donorTriangles.ToArray();
-            var components = donorComponents.ToArray();
-            var ranks = new int[components.Length];
-            for (int t = 0; t < ranks.Length; t++)
-                ranks[t] = components[t] >= 0 && components[t] < componentSizes.Length ? componentSizes[components[t]] : int.MinValue;
-            var surface = new MeshSnapshot
-            {
-                worldVertices = reference,
-                worldNormals = ComputeDetachedWorldNormals(reference, triangles),
-                triangles = triangles
-            };
-
-            return new DetachedSurfaceSupport
-            {
-                surface = surface,
-                bvh = MeshSnapshot.BuildIndex(surface),
-                triangleComponents = components,
-                triangleRanks = ranks,
-                triangleRegions = donorRegions.ToArray()
-            };
-        }
-
-        private static Vector3[] BuildDetachedSurfaceFollowDeltas(
-            State state,
-            List<int> groups,
-            List<int> clusterComponents,
-            int[] componentByGroup,
-            int[] componentSizes,
-            Vector3[] reference,
-            Vector3[] currentDeltas,
-            DetachedSurfaceSupport support,
-            float searchDistance,
-            Vector3 rigidTarget,
-            out int supportedGroups)
-        {
-            supportedGroups = 0;
-            if (state == null || groups == null || groups.Count == 0 || componentByGroup == null ||
-                componentSizes == null || reference == null || currentDeltas == null || support == null ||
-                support.surface == null || support.bvh == null || support.triangleComponents == null ||
-                searchDistance <= 1e-5f)
-                return null;
-
-            // The components a receiver may follow: any but the cluster's own (a component outside the table: none).
-            var outsideCluster = new bool[componentSizes.Length];
-            for (int c = 0; c < outsideCluster.Length; c++) outsideCluster[c] = true;
-            foreach (int c in clusterComponents)
-                if (c >= 0 && c < outsideCluster.Length) outsideCluster[c] = false;
-            var localIndex = BuildLocalGroupIndex(groups, componentByGroup.Length);
-            var targets = new Vector3[groups.Count];
-            var valid = new bool[groups.Count];
-
-            for (int i = 0; i < groups.Count; i++)
-            {
-                int g = groups[i];
-                if (g < 0 || g >= componentByGroup.Length || g >= reference.Length)
-                    continue;
-
-                int receiverComponent = componentByGroup[g];
-                int receiverSize = receiverComponent >= 0 && receiverComponent < componentSizes.Length
-                    ? componentSizes[receiverComponent]
-                    : 0;
-                var receiverRegion = DetachedGroupRegion(state, g);
-                // Donor triangles of a component outside the cluster, no smaller than the receiver's, of a compatible region.
-                var rule = TriangleRule.All.Labelled(support.triangleComponents, outsideCluster).Ranked(support.triangleRanks, receiverSize);
-                if (support.triangleRegions != null) rule = rule.CompatibleRegion(support.triangleRegions, receiverRegion, second: true);
-                var hit = support.bvh.ClosestPoint(reference[g], searchDistance, rule);
-
-                if (!hit.Found || !IsStableDetachedSurfaceSupport(reference[g], support.surface, hit))
-                    continue;
-
-                int tri = hit.TriangleOrNone * 3;
-                if (tri + 2 >= support.surface.triangles.Length)
-                    continue;
-
-                int ga = support.surface.triangles[tri];
-                int gb = support.surface.triangles[tri + 1];
-                int gc = support.surface.triangles[tri + 2];
-                if (ga < 0 || gb < 0 || gc < 0 ||
-                    ga >= currentDeltas.Length || gb >= currentDeltas.Length || gc >= currentDeltas.Length)
-                    continue;
-
-                var surfaceDelta = currentDeltas[ga] * hit.Bary.x +
-                                   currentDeltas[gb] * hit.Bary.y +
-                                   currentDeltas[gc] * hit.Bary.z;
-                float follow = DetachedCoherenceSurfaceFollowStrength *
-                               Mathf.Lerp(1f, 0.95f, Smooth01(0f, searchDistance, hit.Distance));
-                targets[i] = Vector3.Lerp(rigidTarget, surfaceDelta, Mathf.Clamp01(follow));
-                valid[i] = true;
-                supportedGroups++;
-            }
-
-            if (supportedGroups <= 0)
-                return null;
-
-            FillDetachedSurfaceFollowTargets(groups, localIndex, state.asset.groupAdjacency, targets, valid, rigidTarget);
-            SmoothDetachedSurfaceFollowTargets(groups, localIndex, state.asset.groupAdjacency, targets, valid);
-            ConstrainDetachedSurfaceFollowArtifacts(groups, state.asset, reference, currentDeltas, rigidTarget, targets, valid);
-            return targets;
-        }
-
-        private static int[] BuildLocalGroupIndex(List<int> groups, int groupCount)
-        {
-            var localIndex = new int[groupCount];
-            for (int i = 0; i < localIndex.Length; i++)
-                localIndex[i] = -1;
-
-            for (int i = 0; i < groups.Count; i++)
-            {
-                int g = groups[i];
-                if (g >= 0 && g < localIndex.Length)
-                    localIndex[g] = i;
-            }
-
-            return localIndex;
-        }
-
-        private static void FillDetachedSurfaceFollowTargets(
-            List<int> groups,
-            int[] localIndex,
-            List<int>[] adjacency,
-            Vector3[] targets,
-            bool[] valid,
-            Vector3 fallback)
-        {
-            if (groups == null || localIndex == null || adjacency == null || targets == null || valid == null)
-                return;
-
-            var fill = new Vector3[targets.Length];
-            var fillValid = new bool[targets.Length];
-            for (int iteration = 0; iteration < DetachedCoherenceSurfaceFillIterations; iteration++)
-            {
-                bool changed = false;
-                Array.Clear(fillValid, 0, fillValid.Length);
-                for (int i = 0; i < groups.Count; i++)
-                {
-                    if (valid[i])
-                        continue;
-
-                    int g = groups[i];
-                    if (g < 0 || g >= adjacency.Length || adjacency[g] == null)
-                        continue;
-
-                    Vector3 total = Vector3.zero;
-                    int count = 0;
-                    var neighbors = adjacency[g];
-                    for (int n = 0; n < neighbors.Count; n++)
-                    {
-                        int nb = neighbors[n];
-                        if (nb < 0 || nb >= localIndex.Length)
-                            continue;
-
-                        int local = localIndex[nb];
-                        if (local < 0 || !valid[local])
-                            continue;
-
-                        total += targets[local];
-                        count++;
-                    }
-
-                    if (count <= 0)
-                        continue;
-
-                    fill[i] = total / count;
-                    fillValid[i] = true;
-                    changed = true;
-                }
-
-                if (!changed)
-                    break;
-
-                for (int i = 0; i < fillValid.Length; i++)
-                {
-                    if (!fillValid[i])
-                        continue;
-
-                    targets[i] = fill[i];
-                    valid[i] = true;
-                }
-            }
-
-            for (int i = 0; i < targets.Length; i++)
-            {
-                if (!valid[i])
-                {
-                    targets[i] = fallback;
-                    valid[i] = true;
-                }
-            }
-        }
-
-        private static void SmoothDetachedSurfaceFollowTargets(
-            List<int> groups,
-            int[] localIndex,
-            List<int>[] adjacency,
-            Vector3[] targets,
-            bool[] valid)
-        {
-            if (groups == null || localIndex == null || adjacency == null || targets == null || valid == null)
-                return;
-
-            var buffer = new Vector3[targets.Length];
-            for (int iteration = 0; iteration < DetachedCoherenceSurfaceSmoothIterations; iteration++)
-            {
-                for (int i = 0; i < groups.Count; i++)
-                {
-                    if (!valid[i])
-                    {
-                        buffer[i] = targets[i];
-                        continue;
-                    }
-
-                    int g = groups[i];
-                    Vector3 total = targets[i];
-                    int count = 1;
-                    if (g >= 0 && g < adjacency.Length && adjacency[g] != null)
-                    {
-                        var neighbors = adjacency[g];
-                        for (int n = 0; n < neighbors.Count; n++)
-                        {
-                            int nb = neighbors[n];
-                            if (nb < 0 || nb >= localIndex.Length)
-                                continue;
-
-                            int local = localIndex[nb];
-                            if (local < 0 || !valid[local])
-                                continue;
-
-                            total += targets[local];
-                            count++;
-                        }
-                    }
-
-                    var average = total / count;
-                    buffer[i] = Vector3.Lerp(targets[i], average, DetachedCoherenceSurfaceSmoothStrength);
-                }
-
-                Array.Copy(buffer, targets, targets.Length);
-            }
-        }
-
-        private static void ConstrainDetachedSurfaceFollowArtifacts(
-            List<int> groups,
-            MeshSnapshot asset,
-            Vector3[] reference,
-            Vector3[] currentDeltas,
-            Vector3 rigidTarget,
-            Vector3[] targets,
-            bool[] valid)
-        {
-            if (groups == null || asset == null || reference == null || currentDeltas == null || targets == null)
-                return;
-
-            var candidate = (Vector3[])currentDeltas.Clone();
-            for (int attempt = 0; attempt < 6; attempt++)
-            {
-                for (int i = 0; i < groups.Count; i++)
-                {
-                    int g = groups[i];
-                    if (g >= 0 && g < candidate.Length && (valid == null || valid[i]))
-                        candidate[g] = targets[i];
-                }
-
-                var metrics = MeasureDetachedShapeArtifacts(groups, asset, reference, candidate);
-                if (metrics.edges == 0 ||
-                    (metrics.p95EdgeRatio <= DetachedCoherenceMaxP95EdgeRatio &&
-                     metrics.maxEdgeRatio <= DetachedCoherenceMaxEdgeRatio &&
-                     metrics.p95DeltaJump <= DetachedCoherenceMaxP95DeltaJump))
-                    return;
-
-                SmoothDetachedSurfaceFollowTargets(groups, BuildLocalGroupIndex(groups, currentDeltas.Length),
-                    asset.groupAdjacency, targets, valid);
-                if (attempt >= 2)
-                {
-                    for (int i = 0; i < targets.Length; i++)
-                        targets[i] = Vector3.Lerp(targets[i], rigidTarget, 0.12f);
-                }
-            }
-        }
-
-        private static bool IsStableDetachedSurfaceSupport(Vector3 receiverPoint, MeshSnapshot donorSurface, MeshBvh.Hit hit)
-        {
-            if (donorSurface == null || !hit.Found)
-                return false;
-
-            var supportNormal = donorSurface.BaryNormal(hit.TriangleOrNone, hit.Bary);
-            if (supportNormal.sqrMagnitude <= 1e-12f)
-                return false;
-
-            float side = Vector3.Dot(receiverPoint - hit.Position, supportNormal);
-            float backfaceTolerance = Mathf.Max(0.005f, hit.Distance * 0.25f);
-            return side >= -backfaceTolerance;
-        }
-
-        private static int GroupForAssetVertex(MeshSnapshot asset, int vertex, int groupCount)
-        {
-            if (asset == null || asset.groupOfVertex == null || vertex < 0 || vertex >= asset.groupOfVertex.Length)
-                return -1;
-            int group = asset.groupOfVertex[vertex];
-            return group >= 0 && group < groupCount ? group : -1;
-        }
-
-        private static BodyRegion DetachedTriangleRegion(State state, int ga, int gb, int gc)
-        {
-            var region = BodyRegion.Unknown;
-            region = PickDetachedCompatibleRegion(region, DetachedGroupRegion(state, ga));
-            region = PickDetachedCompatibleRegion(region, DetachedGroupRegion(state, gb));
-            region = PickDetachedCompatibleRegion(region, DetachedGroupRegion(state, gc));
-            return region;
-        }
-
-        private static BodyRegion DetachedGroupRegion(State state, int group)
-        {
-            return state != null && state.assetGroupRegions != null &&
-                   group >= 0 && group < state.assetGroupRegions.Length
-                ? state.assetGroupRegions[group]
-                : BodyRegion.Unknown;
-        }
-
-        private static BodyRegion PickDetachedCompatibleRegion(BodyRegion current, BodyRegion candidate)
-        {
-            if (candidate == BodyRegion.Unknown)
-                return current;
-            if (current == BodyRegion.Unknown || current == candidate)
-                return candidate;
-            return BodyRegion.Unknown;
-        }
-
-        private static Vector3[] ComputeDetachedWorldNormals(Vector3[] vertices, int[] triangles)
-        {
-            var normals = new Vector3[vertices != null ? vertices.Length : 0];
-            if (vertices == null || triangles == null)
-                return normals;
-
-            for (int t = 0; t + 2 < triangles.Length; t += 3)
-            {
-                int ia = triangles[t];
-                int ib = triangles[t + 1];
-                int ic = triangles[t + 2];
-                if (ia < 0 || ib < 0 || ic < 0 ||
-                    ia >= vertices.Length || ib >= vertices.Length || ic >= vertices.Length)
-                    continue;
-
-                var normal = Vector3.Cross(vertices[ib] - vertices[ia], vertices[ic] - vertices[ia]);
-                normals[ia] += normal;
-                normals[ib] += normal;
-                normals[ic] += normal;
-            }
-
-            for (int i = 0; i < normals.Length; i++)
-                normals[i] = normals[i].sqrMagnitude > 1e-12f ? normals[i].normalized : Vector3.up;
-            return normals;
-        }
-
-        private static bool ShouldStabilizeDetachedCluster(DetachedShapeArtifactMetrics metrics)
-        {
-            if (metrics.groups < DetachedCoherenceMinGroups || metrics.maxMotion < DetachedCoherenceMinMotion)
-                return false;
-
-            if (metrics.edges > 0 &&
-                (metrics.p95EdgeRatio > DetachedCoherenceMaxP95EdgeRatio ||
-                 metrics.maxEdgeRatio > DetachedCoherenceMaxEdgeRatio ||
-                 metrics.p95DeltaJump > DetachedCoherenceMaxP95DeltaJump))
-                return true;
-
-            return metrics.minMotion < metrics.averageMotion * DetachedCoherencePartialMotionRatio &&
-                   metrics.maxMotion > metrics.averageMotion * 1.35f;
-        }
-
-        private static Vector3 CoherentDetachedClusterDelta(List<int> groups, Vector3[] deltas, float maxMotion)
-        {
-            float threshold = Mathf.Max(DetachedCoherenceMinMotion, maxMotion * DetachedCoherenceMovingSampleRatio);
-            Vector3 total = Vector3.zero;
-            float totalWeight = 0f;
-
-            for (int i = 0; i < groups.Count; i++)
-            {
-                int g = groups[i];
-                var delta = deltas[g];
-                float magnitude = delta.magnitude;
-                if (magnitude < threshold)
-                    continue;
-
-                total += delta * magnitude;
-                totalWeight += magnitude;
-            }
-
-            if (totalWeight <= 1e-6f)
-            {
-                for (int i = 0; i < groups.Count; i++)
-                {
-                    var delta = deltas[groups[i]];
-                    float magnitude = delta.magnitude;
-                    if (magnitude <= 1e-6f)
-                        continue;
-
-                    total += delta * magnitude;
-                    totalWeight += magnitude;
-                }
-            }
-
-            return totalWeight > 1e-6f ? total / totalWeight : Vector3.zero;
-        }
-
-        private static DetachedShapeArtifactMetrics MeasureDetachedShapeArtifacts(
-            List<int> groups,
-            MeshSnapshot asset,
-            Vector3[] reference,
-            Vector3[] deltas)
-        {
-            var inCluster = new HashSet<int>(groups);
-            var edgeRatios = new List<float>();
-            var deltaJumps = new List<float>();
-            var metrics = new DetachedShapeArtifactMetrics
-            {
-                minMotion = float.PositiveInfinity,
-                maxEdgeRatio = 1f
-            };
-
-            for (int i = 0; i < groups.Count; i++)
-            {
-                int g = groups[i];
-                float motion = deltas[g].magnitude;
-                metrics.groups++;
-                metrics.averageMotion += motion;
-                metrics.minMotion = Mathf.Min(metrics.minMotion, motion);
-                metrics.maxMotion = Mathf.Max(metrics.maxMotion, motion);
-
-                var neighbors = g < asset.groupAdjacency.Length ? asset.groupAdjacency[g] : null;
-                if (neighbors == null)
-                    continue;
-
-                for (int n = 0; n < neighbors.Count; n++)
-                {
-                    int nb = neighbors[n];
-                    if (nb <= g || !inCluster.Contains(nb) || nb >= reference.Length || nb >= deltas.Length)
-                        continue;
-
-                    float before = (reference[nb] - reference[g]).magnitude;
-                    if (before > 1e-6f)
-                    {
-                        float after = ((reference[nb] + deltas[nb]) - (reference[g] + deltas[g])).magnitude;
-                        float ratio = after / before;
-                        if (ratio < 1f)
-                            ratio = before / Mathf.Max(after, 1e-6f);
-                        edgeRatios.Add(ratio);
-                        metrics.maxEdgeRatio = Mathf.Max(metrics.maxEdgeRatio, ratio);
-                    }
-
-                    float jump = (deltas[nb] - deltas[g]).magnitude;
-                    deltaJumps.Add(jump);
-                    metrics.maxDeltaJump = Mathf.Max(metrics.maxDeltaJump, jump);
-                    metrics.edges++;
-                }
-            }
-
-            if (metrics.groups > 0)
-                metrics.averageMotion /= metrics.groups;
-            if (float.IsPositiveInfinity(metrics.minMotion))
-                metrics.minMotion = 0f;
-
-            metrics.p95EdgeRatio = Percentile(edgeRatios, 0.95f, 1f);
-            metrics.p95DeltaJump = Percentile(deltaJumps, 0.95f, 0f);
-            return metrics;
-        }
-
-        private static float Percentile(List<float> values, float percentile, float fallback)
-        {
-            if (values == null || values.Count == 0)
-                return fallback;
-
-            values.Sort();
-            int index = Mathf.Clamp(Mathf.CeilToInt(values.Count * Mathf.Clamp01(percentile)) - 1, 0, values.Count - 1);
-            return values[index];
-        }
-
-        private static int[] BuildDetachedComponentMap(
-            MeshSnapshot asset,
-            int groupCount,
-            out int[] componentSizes,
-            out int largestComponentSize)
-        {
-            componentSizes = null;
-            largestComponentSize = 0;
-            if (asset == null || asset.groupAdjacency == null || groupCount <= 0)
-                return null;
-
-            var components = new int[groupCount];
-            for (int i = 0; i < components.Length; i++)
-                components[i] = -1;
-
-            var sizes = new List<int>();
-            var queue = new Queue<int>();
-            for (int start = 0; start < groupCount; start++)
-            {
-                if (components[start] >= 0)
-                    continue;
-
-                int component = sizes.Count;
-                int size = 0;
-                components[start] = component;
-                queue.Enqueue(start);
-                while (queue.Count > 0)
-                {
-                    int g = queue.Dequeue();
-                    size++;
-                    var neighbors = g < asset.groupAdjacency.Length ? asset.groupAdjacency[g] : null;
-                    if (neighbors == null)
-                        continue;
-
-                    for (int i = 0; i < neighbors.Count; i++)
-                    {
-                        int n = neighbors[i];
-                        if (n < 0 || n >= groupCount || components[n] >= 0)
-                            continue;
-
-                        components[n] = component;
-                        queue.Enqueue(n);
-                    }
-                }
-
-                largestComponentSize = Mathf.Max(largestComponentSize, size);
-                sizes.Add(size);
-            }
-
-            componentSizes = sizes.ToArray();
-            return components;
-        }
-
-        private static List<int>[] BuildComponentGroupLists(int[] componentByGroup, int[] componentSizes, int groupCount)
-        {
-            var groups = new List<int>[componentSizes.Length];
-            for (int i = 0; i < groups.Length; i++)
-                groups[i] = new List<int>(Mathf.Max(1, componentSizes[i]));
-
-            for (int g = 0; g < groupCount; g++)
-            {
-                int component = componentByGroup[g];
-                if (component >= 0 && component < groups.Length)
-                    groups[component].Add(g);
-            }
-
-            return groups;
-        }
-
-        private static DetachedComponentBounds[] BuildComponentBounds(List<int>[] componentGroups, Vector3[] reference)
-        {
-            var bounds = new DetachedComponentBounds[componentGroups.Length];
-            for (int component = 0; component < componentGroups.Length; component++)
-            {
-                var groups = componentGroups[component];
-                if (groups == null || groups.Count == 0)
-                    continue;
-
-                var b = new DetachedComponentBounds
-                {
-                    min = reference[groups[0]],
-                    max = reference[groups[0]],
-                    valid = true
-                };
-
-                for (int i = 1; i < groups.Count; i++)
-                {
-                    var p = reference[groups[i]];
-                    b.min = Vector3.Min(b.min, p);
-                    b.max = Vector3.Max(b.max, p);
-                }
-
-                bounds[component] = b;
-            }
-
-            return bounds;
-        }
-
-        private static List<List<int>> BuildDetachedComponentClusters(
-            bool[] eligibleComponents,
-            DetachedComponentBounds[] componentBounds,
-            float maxDistance)
-        {
-            var clusters = new List<List<int>>();
-            var visited = new bool[eligibleComponents.Length];
-            var queue = new Queue<int>();
-
-            for (int start = 0; start < eligibleComponents.Length; start++)
-            {
-                if (!eligibleComponents[start] || visited[start])
-                    continue;
-
-                var cluster = new List<int>();
-                visited[start] = true;
-                queue.Enqueue(start);
-                while (queue.Count > 0)
-                {
-                    int component = queue.Dequeue();
-                    cluster.Add(component);
-
-                    for (int other = 0; other < eligibleComponents.Length; other++)
-                    {
-                        if (!eligibleComponents[other] || visited[other])
-                            continue;
-
-                        if (BoundsDistance(componentBounds[component], componentBounds[other]) > maxDistance)
-                            continue;
-
-                        visited[other] = true;
-                        queue.Enqueue(other);
-                    }
-                }
-
-                clusters.Add(cluster);
-            }
-
-            return clusters;
-        }
-
-        private static float BoundsDistance(DetachedComponentBounds a, DetachedComponentBounds b)
-        {
-            if (!a.valid || !b.valid)
-                return float.PositiveInfinity;
-
-            float dx = AxisGap(a.min.x, a.max.x, b.min.x, b.max.x);
-            float dy = AxisGap(a.min.y, a.max.y, b.min.y, b.max.y);
-            float dz = AxisGap(a.min.z, a.max.z, b.min.z, b.max.z);
-            return Mathf.Sqrt(dx * dx + dy * dy + dz * dz);
-        }
-
-        private static float AxisGap(float minA, float maxA, float minB, float maxB)
-        {
-            if (minA > maxB) return minA - maxB;
-            if (minB > maxA) return minB - maxA;
-            return 0f;
-        }
-
-        private static List<int> CollectClusterGroups(List<int> cluster, List<int>[] componentGroups)
-        {
-            var groups = new List<int>();
-            for (int i = 0; i < cluster.Count; i++)
-            {
-                var componentGroupsList = componentGroups[cluster[i]];
-                if (componentGroupsList != null)
-                    groups.AddRange(componentGroupsList);
-            }
-
-            return groups;
         }
 
         private static SurfaceBinding[] BindRefittedAssetToTarget(
@@ -3414,19 +1699,13 @@ namespace Orbiters.ReFit
         {
             if (state.primaryLocalDeltas == null || !state.shapes.Any(shape => shape.shown > 0f)) return;
             var primary = (Vector3[])state.primaryLocalDeltas.Clone();
-            var raw = (Vector3[])state.primaryRawLocalDeltas.Clone();
             foreach (var shape in state.shapes)
             {
                 if (shape.shown <= 0f) continue;
                 var frame = shape.frames[0];
-                for (int i = 0; i < primary.Length; i++)
-                {
-                    primary[i] -= frame.localDeltas[i] * shape.shown;
-                    raw[i] -= frame.rawLocalDeltas[i] * shape.shown;
-                }
+                for (int i = 0; i < primary.Length; i++) primary[i] -= frame.localDeltas[i] * shape.shown;
             }
             state.primaryLocalDeltas = primary;
-            state.primaryRawLocalDeltas = raw;
             if (state.settings.recalculateNormalDeltas)
                 (state.primaryNormalDeltas, state.primaryTangentDeltas) = SurfaceDeltas(state.asset, primary, null);
         }
@@ -3496,7 +1775,6 @@ namespace Orbiters.ReFit
             {
                 comp.primaryShapeName = UniqueShapeName(newMesh, settings.blendshapeName);
                 newMesh.AddBlendShapeFrame(comp.primaryShapeName, 100f, state.primaryLocalDeltas, state.primaryNormalDeltas, state.primaryTangentDeltas);
-                comp.debugPrimaryRawLocalDeltas = state.primaryRawLocalDeltas;
                 if (comp.generatedMetadata != null)
                     comp.generatedMetadata.primaryShapeName = comp.primaryShapeName;
             }
@@ -3506,7 +1784,6 @@ namespace Orbiters.ReFit
                 comp.secondaryShapeNames = new string[state.shapes.Count];
                 comp.secondarySourceShapeNames = new string[state.shapes.Count];
                 comp.secondaryMirrorWeights = new float[state.shapes.Count];
-                comp.debugSecondaryRawLocalDeltas = new Vector3[state.shapes.Count][];
                 var transferredShapes = new List<ReFitGeneratedTransferredShapeMetadata>();
                 for (int s = 0; s < state.shapes.Count; s++)
                 {
@@ -3532,7 +1809,6 @@ namespace Orbiters.ReFit
                     comp.secondarySourceShapeNames[s] = shape.sourceName;
                     comp.secondaryShapeNames[s] = name;
                     comp.secondaryMirrorWeights[s] = shape.mirrorWeight;
-                    comp.debugSecondaryRawLocalDeltas[s] = shape.frames[shape.frames.Count - 1].rawLocalDeltas;
                 }
                 if (comp.generatedMetadata != null)
                     comp.generatedMetadata.transferredShapes = transferredShapes.ToArray();

@@ -15,23 +15,10 @@ namespace Orbiters.ReFit
         MeshAndBlendshape
     }
 
-    /// <summary>How the asset's offset from the body surface is preserved during projection.</summary>
-    public enum OffsetMode
-    {
-        /// <summary>The asset vertex follows the translation of its closest body surface point (ShapeKeyTransfer-style). Robust default.</summary>
-        Translate,
-        /// <summary>The asset vertex offset is additionally rotated from the source surface normal to the target surface normal. Better for strongly rotated surfaces, more sensitive to noisy normals.</summary>
-        RotateWithNormal
-    }
-
-    public enum ReFitGarmentKind { Auto, UpperBody, Other }
-
     /// <summary>Tuning options for a re-fit operation. Defaults are sensible for ~1.5m humanoid avatars (units: meters).</summary>
     [Serializable]
     public class ReFitSettings
     {
-        public const int DefaultPrimarySmoothingIterations = 3;
-        public const float DefaultPrimarySmoothingStrength = 0.6f;
         public const int DefaultTransferredBlendshapeSmoothingIterations = 0;
         public const float DefaultTransferredBlendshapeSmoothingStrength = 0f;
 
@@ -39,17 +26,11 @@ namespace Orbiters.ReFit
         public float maxProjectionDistance = 0.25f;
         /// <summary>Asset vertices closer than this to the body surface get the full deformation; between this and <see cref="maxProjectionDistance"/> the deformation fades out smoothly.</summary>
         public float falloffStartDistance = 0.06f;
-        /// <summary>Laplacian smoothing iterations applied to the primary mesh-to-mesh deformation field.</summary>
-        public int primarySmoothingIterations = DefaultPrimarySmoothingIterations;
-        /// <summary>Strength of each primary mesh-to-mesh smoothing iteration (0..1).</summary>
-        [Range(0f, 1f)] public float primarySmoothingStrength = DefaultPrimarySmoothingStrength;
         /// <summary>Laplacian smoothing iterations applied to transferred body blendshape deformation fields.</summary>
         public int transferredBlendshapeSmoothingIterations = DefaultTransferredBlendshapeSmoothingIterations;
         /// <summary>Strength of each transferred blendshape smoothing iteration (0..1).</summary>
         [Range(0f, 1f)] public float transferredBlendshapeSmoothingStrength = DefaultTransferredBlendshapeSmoothingStrength;
-        /// <summary>Preserve small detached accessory components when a transferred body blendshape only affects part of the component.</summary>
-        public bool stabilizeDetachedTransferredComponents = true;
-        /// <summary>Detect closed tubular rings and preserve their cross-sections with a coherent centerline field.</summary>
+        /// <summary>Detect closed tubular rings (a rope, a collar): matched to the nearest skin whichever way they face, and carried whole.</summary>
         public bool preserveClosedTubes = true;
         /// <summary>
         /// Beta. Rigid pieces of the asset (buttons, studs, buckles: plain meshes or meshes on one or two bones), which a
@@ -60,28 +41,21 @@ namespace Orbiters.ReFit
         public bool preserveLowerBodyCoverage = true;
 
         /// <summary>
-        /// Mesh refits between two bodies: lay the source body onto the target as one surface first (see
-        /// <c>ReFitBodyRegistration</c>), so clothing points find their counterparts consistently instead of each on its own.
-        /// </summary>
-        public bool registerBodies = true;
-        /// <summary>
-        /// With <see cref="registerBodies"/>: fit the clothing like cloth (see <c>ReFitClothFit</c>): it moves with the skin
-        /// around it, then is draped out of the target skin it covered on the source; its body shapes are draped the same way.
-        /// </summary>
-        public bool clothFit = true;
-        /// <summary>
         /// Skin weights, when the armature is replaced: the change of skinning between the bodies, known where the clothing lies
         /// on the skin (and known to be none where it stands far off it), is filled in smoothly for the clothing between them
         /// and for points without a match (weight inpainting), instead of fading with the distance and stopping where a
         /// match is missing.
         /// </summary>
         public bool inpaintSkinningChange = true;
-        /// <summary>Opt-in residual body coverage for clothing detected on a different avatar base.</summary>
+        /// <summary>
+        /// The clothing covers the body it is fitted to (clothing from a different avatar base, or sinking into the body it was
+        /// placed on): fitted also where both bodies are one, over the outside of the target only, and over the garments worn under it.
+        /// </summary>
         public bool coverDifferentBaseBody;
         /// <summary>
         /// With <see cref="coverDifferentBaseBody"/>: the caller knows the clothing was made for another body than the source
         /// and resized onto it (My Avatar: put on from another base). Whatever of it lies under the source's skin as placed was
-        /// never meant, and is covered after the cloth fit. Otherwise the share of the clothing under the source's skin decides.
+        /// never meant: it goes around the source first. Otherwise the share of the clothing under the source's skin decides.
         /// </summary>
         public bool madeForAnotherBody;
         /// <summary>
@@ -112,8 +86,6 @@ namespace Orbiters.ReFit
         /// can drive the asset too (used by the MCB integration).
         /// </summary>
         public bool prefixTransferredShapes = true;
-        /// <summary>How the asset-to-body offset is preserved.</summary>
-        public OffsetMode offsetMode = OffsetMode.Translate;
         /// <summary>Also bake per-vertex normal deltas into the generated blendshape for correct lighting at full weight.</summary>
         public bool recalculateNormalDeltas = true;
         /// <summary>Try to save a standalone prefab of the result when the armature is kept (editor pipeline).</summary>
@@ -124,73 +96,6 @@ namespace Orbiters.ReFit
         public bool captureProjectionDebug = false;
         /// <summary>Maximum number of projection groups captured for debug visualization. 0 or less captures all groups.</summary>
         public int maxProjectionDebugGroups = 5000;
-        /// <summary>Preserve clothing/body signed clearance after mesh refit and transferred body blendshapes.</summary>
-        public bool enableClearanceCorrection = true;
-        /// <summary>
-        /// "Fix clipping": after the fit (mesh refits, both the cloth fit and the different-base passes), fabric left inside
-        /// the target's body or closer to it than <see cref="declipRoomMm"/> is pushed out along the body's distance field,
-        /// smoothed over the fabric (<see cref="ReFitDeclip"/>). Clothing made for the body it is fitted from keeps what it
-        /// had under that body as made. At rest; body shapes then drape from the fixed fit.
-        /// </summary>
-        public bool declipAfterFit = DefaultDeclipAfterFit;
-        public const bool DefaultDeclipAfterFit = false;
-        /// <summary>The room <see cref="declipAfterFit"/> leaves between the skin and the fabric, in millimetres.</summary>
-        public float declipRoomMm = DefaultDeclipRoomMm;
-        public const float DefaultDeclipRoomMm = ReFitDeclip.DefaultRoom * 1000f;
-        /// <summary>Small body clearance kept even when the adaptive target clearance is compressed by muscle expansion.</summary>
-        public float clearanceMinimumSafetyDistance = 0.003f;
-        /// <summary>Source clearance multiplier retained on strongly expanded body areas; lower values make clothing fit tighter there.</summary>
-        [Range(0f, 1f)] public float clearanceTightnessFactor = 0.5f;
-        /// <summary>Body expansion distance where adaptive clearance compression starts.</summary>
-        public float clearanceExpansionStart = 0.01f;
-        /// <summary>Body expansion distance where adaptive clearance compression reaches <see cref="clearanceTightnessFactor"/>.</summary>
-        public float clearanceExpansionFull = 0.06f;
-        /// <summary>Maximum outward correction per pass, in meters.</summary>
-        public float clearanceMaxOutwardCorrection = 0.04f;
-        /// <summary>Maximum inward correction per pass, in meters. Keep below outward correction to avoid shrinkwrap.</summary>
-        public float clearanceMaxInwardCorrection = 0.015f;
-        /// <summary>Scale applied to outward correction before clamping.</summary>
-        [Range(0f, 1f)] public float clearanceOutwardStrength = 1f;
-        /// <summary>Scale applied to inward correction before clamping.</summary>
-        [Range(0f, 1f)] public float clearanceInwardStrength = 0.65f;
-        /// <summary>Smoothing iterations applied only to the clearance correction field.</summary>
-        public int clearanceSmoothingIterations = 2;
-        /// <summary>Strength of each clearance correction smoothing iteration.</summary>
-        [Range(0f, 1f)] public float clearanceSmoothingStrength = 0.5f;
-        /// <summary>Extra edge/triangle surface samples used after smoothing to catch curved-surface clipping between vertices.</summary>
-        public int clearanceSurfaceGuardIterations = 1;
-        /// <summary>Strength of each surface guard iteration.</summary>
-        [Range(0f, 1f)] public float clearanceSurfaceGuardStrength = 0.45f;
-        /// <summary>Maximum per-iteration correction from edge/triangle surface samples, in meters.</summary>
-        public float clearanceMaxSurfaceGuardCorrection = 0.003f;
-        /// <summary>Penetration depth required before edge/triangle surface samples are corrected, in meters.</summary>
-        public float clearanceSurfaceGuardTriggerDistance = 0.0015f;
-        /// <summary>Number of checked samples per triangle edge for the surface guard.</summary>
-        public int clearanceSurfaceGuardEdgeSamples = 1;
-        /// <summary>Maximum total clearance correction added to the primary refit field for one welded group.</summary>
-        public float clearanceMaxPrimaryTotalCorrection = 0.06f;
-        /// <summary>Maximum total clearance correction added to one transferred blendshape field for one welded group.</summary>
-        public float clearanceMaxTransferredTotalCorrection = 0.045f;
-        /// <summary>Scale applied to inward tightening when correcting transferred blendshapes.</summary>
-        [Range(0f, 1f)] public float clearanceTransferredInwardScale = 1f;
-        /// <summary>Scale applied to transferred clearance correction on open garment boundary groups.</summary>
-        [Range(0f, 1f)] public float clearanceOpenBoundaryCorrectionScale = 0.08f;
-        /// <summary>Scale applied to transferred clearance correction when the body binding used a relaxed or low-normal match.</summary>
-        [Range(0f, 1f)] public float clearanceLowConfidenceCorrectionScale = 0.35f;
-        /// <summary>Scale applied to source-to-target fitting/transfer and clearance limits near upper-body hems. Direct same-avatar shape motion is not damped.</summary>
-        [Range(0f, 1f)] public float upperBodyGarmentHemFollowScale = 0.25f;
-        /// <summary>Auto uses only the asset renderer/mesh name, never names of avatar ancestors.</summary>
-        public ReFitGarmentKind garmentKind = ReFitGarmentKind.Auto;
-        /// <summary>Propagate clearance corrections from corrected garment polygons to nearby disconnected garment islands.</summary>
-        public bool clearancePropagateDisconnectedIslands = true;
-        /// <summary>Strength of topology-independent garment-to-garment correction propagation.</summary>
-        [Range(0f, 1f)] public float clearanceIslandPropagationStrength = 0.6f;
-        /// <summary>Maximum distance, in meters, for disconnected garment islands to inherit nearby garment corrections.</summary>
-        public float clearanceIslandPropagationSearchDistance = 0.08f;
-        /// <summary>Maximum extra correction added by disconnected island propagation, in meters.</summary>
-        public float clearanceMaxIslandPropagationCorrection = 0.025f;
-        /// <summary>Minimum donor correction magnitude, in meters, before a garment polygon can propagate its correction.</summary>
-        public float clearanceIslandPropagationMinDonorCorrection = 0.001f;
 
         /// <summary>Creates a deep copy of these settings.</summary>
         public ReFitSettings Clone() => (ReFitSettings)MemberwiseClone();
@@ -213,9 +118,8 @@ namespace Orbiters.ReFit
         /// <summary>Optional override of the target avatar's main body renderer (auto-detected otherwise).</summary>
         public SkinnedMeshRenderer targetBodyRenderer;
         /// <summary>
-        /// Fitted inner garments to keep beneath this garment during different-base coverage repair. With
-        /// <see cref="ReFitSettings.coverageKeepsLayerOrder"/>, the outfit's other parts: each keeps its authored side of this
-        /// garment, and clipping they cover as authored is not visible and stays as it is.
+        /// Fitted garments worn under this one (with <see cref="ReFitSettings.coverDifferentBaseBody"/>): it stays over them. With
+        /// <see cref="ReFitSettings.coverageKeepsLayerOrder"/>, the outfit's other parts: each keeps its authored side of this garment.
         /// </summary>
         public List<SkinnedMeshRenderer> coverageLayers = new List<SkinnedMeshRenderer>();
         /// <summary>
@@ -372,161 +276,6 @@ namespace Orbiters.ReFit
         public ReFitWeightDecision[] decisionsByVertex;
     }
 
-    /// <summary>Aggregate stats for the clearance correction pass.</summary>
-    [Serializable]
-    public class ReFitClearanceCorrectionStats
-    {
-        public int eligibleGroups;
-        /// <summary>Groups moved outwards by the pass or its guards (each counted once per pass).</summary>
-        public int outwardGroups;
-        // Within one pass: the groups counted in outwardGroups.
-        [NonSerialized] private bool[] outwardSeen;
-
-        /// <summary>Counts <paramref name="group"/> in <see cref="outwardGroups"/> once per pass of <paramref name="groupCount"/> groups.</summary>
-        internal void CountOutward(int group, int groupCount)
-        {
-            outwardSeen ??= new bool[groupCount];
-            if (group < 0 || group >= outwardSeen.Length || outwardSeen[group]) return;
-            outwardSeen[group] = true;
-            outwardGroups++;
-        }
-        public int inwardGroups;
-        public float maxOutwardCorrection;
-        public float maxInwardCorrection;
-        public float maxPenetrationBefore;
-        /// <summary>
-        /// The deepest a surface sample of the clothing lies in the body after the whole pass (its final measure), when it was
-        /// taken (<see cref="finalPenetrationMeasured"/>; <see cref="ReFitSettings.captureProjectionDebug"/>); 0 otherwise.
-        /// </summary>
-        public float maxPenetrationAfter;
-        /// <summary>Whether <see cref="maxPenetrationAfter"/> was measured.</summary>
-        public bool finalPenetrationMeasured;
-        /// <summary>The deepest a welded group lay in the body after the safety guard (measured at the groups, before the surface guard).</summary>
-        public float maxPenetrationAfterGuard;
-        public int safetyGuardGroups;
-        public float maxSafetyGuardCorrection;
-        public int surfaceGuardSamples;
-        public int surfaceGuardGroups;
-        public float maxSurfaceGuardCorrection;
-        public float maxClearanceLossBefore;
-        public float maxExpansion;
-        public int cappedGroups;
-        public float maxCappedCorrection;
-        public int islandPropagationCandidateGroups;
-        public int islandPropagationRejectedGroups;
-        public int propagatedIslandGroups;
-        public int islandPropagationCandidateComponents;
-        public int islandPropagationPropagatedComponents;
-        public int islandPropagationRejectedNoSupportGroups;
-        public int islandPropagationRejectedUnstableGroups;
-        public int islandPropagationRejectedInsufficientSupportGroups;
-        public int islandPropagationRejectedWeakDonorGroups;
-        public int islandPropagationRejectedWeightGroups;
-        public int islandPropagationRejectedBudgetGroups;
-        public float maxPropagatedIslandCorrection;
-        public float maxIslandPropagationSupportDistance;
-        public ReFitIslandPropagationDebugData islandPropagationDebug;
-
-        public bool HasCorrections => outwardGroups > 0 || inwardGroups > 0 || surfaceGuardGroups > 0 ||
-                                      cappedGroups > 0 || propagatedIslandGroups > 0 ||
-                                      islandPropagationCandidateGroups > 0 || islandPropagationRejectedGroups > 0;
-
-        public void Add(ReFitClearanceCorrectionStats other)
-        {
-            if (other == null) return;
-            eligibleGroups += other.eligibleGroups;
-            outwardGroups += other.outwardGroups;
-            inwardGroups += other.inwardGroups;
-            maxOutwardCorrection = Mathf.Max(maxOutwardCorrection, other.maxOutwardCorrection);
-            maxInwardCorrection = Mathf.Max(maxInwardCorrection, other.maxInwardCorrection);
-            maxPenetrationBefore = Mathf.Max(maxPenetrationBefore, other.maxPenetrationBefore);
-            maxPenetrationAfter = Mathf.Max(maxPenetrationAfter, other.maxPenetrationAfter);
-            finalPenetrationMeasured |= other.finalPenetrationMeasured;
-            maxPenetrationAfterGuard = Mathf.Max(maxPenetrationAfterGuard, other.maxPenetrationAfterGuard);
-            safetyGuardGroups += other.safetyGuardGroups;
-            maxSafetyGuardCorrection = Mathf.Max(maxSafetyGuardCorrection, other.maxSafetyGuardCorrection);
-            surfaceGuardSamples += other.surfaceGuardSamples;
-            surfaceGuardGroups += other.surfaceGuardGroups;
-            maxSurfaceGuardCorrection = Mathf.Max(maxSurfaceGuardCorrection, other.maxSurfaceGuardCorrection);
-            maxClearanceLossBefore = Mathf.Max(maxClearanceLossBefore, other.maxClearanceLossBefore);
-            maxExpansion = Mathf.Max(maxExpansion, other.maxExpansion);
-            cappedGroups += other.cappedGroups;
-            maxCappedCorrection = Mathf.Max(maxCappedCorrection, other.maxCappedCorrection);
-            islandPropagationCandidateGroups += other.islandPropagationCandidateGroups;
-            islandPropagationRejectedGroups += other.islandPropagationRejectedGroups;
-            propagatedIslandGroups += other.propagatedIslandGroups;
-            islandPropagationCandidateComponents += other.islandPropagationCandidateComponents;
-            islandPropagationPropagatedComponents += other.islandPropagationPropagatedComponents;
-            islandPropagationRejectedNoSupportGroups += other.islandPropagationRejectedNoSupportGroups;
-            islandPropagationRejectedUnstableGroups += other.islandPropagationRejectedUnstableGroups;
-            islandPropagationRejectedInsufficientSupportGroups += other.islandPropagationRejectedInsufficientSupportGroups;
-            islandPropagationRejectedWeakDonorGroups += other.islandPropagationRejectedWeakDonorGroups;
-            islandPropagationRejectedWeightGroups += other.islandPropagationRejectedWeightGroups;
-            islandPropagationRejectedBudgetGroups += other.islandPropagationRejectedBudgetGroups;
-            maxPropagatedIslandCorrection = Mathf.Max(maxPropagatedIslandCorrection, other.maxPropagatedIslandCorrection);
-            maxIslandPropagationSupportDistance = Mathf.Max(maxIslandPropagationSupportDistance, other.maxIslandPropagationSupportDistance);
-            if (other.islandPropagationDebug != null)
-                islandPropagationDebug = other.islandPropagationDebug;
-        }
-
-        public string Summary(string label)
-        {
-            return $"{label}: eligible={eligibleGroups}, outward={outwardGroups}, inward={inwardGroups}, " +
-                   $"maxOut={maxOutwardCorrection * 1000f:0.###}mm, maxIn={maxInwardCorrection * 1000f:0.###}mm, " +
-                   $"guarded={safetyGuardGroups}, maxGuard={maxSafetyGuardCorrection * 1000f:0.###}mm, " +
-                   $"surfaceSamples={surfaceGuardSamples}, surfaceGroups={surfaceGuardGroups}, maxSurfaceGuard={maxSurfaceGuardCorrection * 1000f:0.###}mm, " +
-                   $"capped={cappedGroups}, maxCapped={maxCappedCorrection * 1000f:0.###}mm, " +
-                   $"islandCandidates={islandPropagationCandidateGroups}, islandRejected={islandPropagationRejectedGroups}, " +
-                   $"islandPropagated={propagatedIslandGroups}, islandComponents={islandPropagationCandidateComponents}/{islandPropagationPropagatedComponents}, " +
-                   $"islandRejects(noSupport={islandPropagationRejectedNoSupportGroups}, unstable={islandPropagationRejectedUnstableGroups}, insufficientSupport={islandPropagationRejectedInsufficientSupportGroups}, weakDonor={islandPropagationRejectedWeakDonorGroups}, weight={islandPropagationRejectedWeightGroups}, budget={islandPropagationRejectedBudgetGroups}), " +
-                   $"maxIslandPropagated={maxPropagatedIslandCorrection * 1000f:0.###}mm, " +
-                   $"maxIslandSupportDistance={maxIslandPropagationSupportDistance * 1000f:0.###}mm, " +
-                   $"maxPenetrationBefore={maxPenetrationBefore * 1000f:0.###}mm, " +
-                   (finalPenetrationMeasured ? $"maxPenetrationAfter={maxPenetrationAfter * 1000f:0.###}mm, " : "") +
-                   $"maxPenetrationAfterGuard={maxPenetrationAfterGuard * 1000f:0.###}mm, " +
-                   $"maxClearanceLossBefore={maxClearanceLossBefore * 1000f:0.###}mm, maxExpansion={maxExpansion * 1000f:0.###}mm.";
-        }
-    }
-
-    /// <summary>Group-level state of topology-independent garment island propagation.</summary>
-    public enum ReFitIslandPropagationStatus
-    {
-        None = 0,
-        Candidate = 1,
-        Applied = 2,
-        RejectedNoSupport = 3,
-        RejectedUnstableSupport = 4,
-        RejectedWeakDonor = 5,
-        RejectedInsufficientComponentSupport = 6,
-        RejectedWeight = 7,
-        RejectedBudget = 8
-    }
-
-    /// <summary>Per-group diagnostics for disconnected garment island propagation.</summary>
-    [Serializable]
-    public class ReFitIslandPropagationDebugData
-    {
-        public ReFitIslandPropagationDebugPoint[] groups;
-    }
-
-    /// <summary>One propagation decision, stored by welded group index.</summary>
-    [Serializable]
-    public class ReFitIslandPropagationDebugPoint
-    {
-        public int groupIndex;
-        public int componentIndex = -1;
-        public int componentSize;
-        public int supportComponentIndex = -1;
-        public int supportGroupIndex = -1;
-        public ReFitIslandPropagationStatus status;
-        public string reason;
-        public float supportDistance;
-        public float receiverWeight;
-        public float currentCorrectionMagnitude;
-        public float targetCorrectionMagnitude;
-        public float appliedCorrectionMagnitude;
-    }
-
     /// <summary>Per-group projection and weight-transfer diagnostics for debug scene gizmos.</summary>
     [Serializable]
     public class ReFitProjectionDebugData
@@ -569,7 +318,7 @@ namespace Orbiters.ReFit
         public string note;
     }
 
-    /// <summary>Reusable source-to-target binding data saved on generated assets for later target-space blendshape transfers.</summary>
+    /// <summary>What a fit saves on the generated asset for shapes added to it later.</summary>
     [Serializable]
     public class ReFitGeneratedAssetMetadataData
     {
@@ -577,29 +326,17 @@ namespace Orbiters.ReFit
         public string assetIdentity;
         public string settingsIdentity;
         public string bindingSettingsIdentity;
-        /// <summary>Fitted with the different-base coverage (and drape): shapes added later are covered the same way.</summary>
+        /// <summary>Fitted to cover a different base: shapes added later are covered the same way.</summary>
         public bool coverDifferentBaseBody;
-        /// <summary>Covered as made for another body (pieces carried, limbs covered): shapes added later keep those guards.</summary>
+        /// <summary>Made for another body than the one it was fitted from: shapes added later carry its pieces the same way.</summary>
         public bool madeForAnother;
         public string primaryShapeName;
-        public int groupCount;
-        public int targetBodyVertexCount;
-        public int targetBodyTriangleIndexCount;
         public int targetBodyBoneCount;
         public bool hasDeltaWorldToLocal;
         public Matrix4x4 deltaWorldToLocal;
         public Matrix4x4[] targetBodyShapeBoneMatrices;
         public bool[] targetBodyShapeBoneValid;
-        public int[] transferTriangles;
-        public Vector3[] transferBarycentrics;
         public float[] falloff;
-        public float[] upperBodyHemWeights;
-        public float[] openBoundaryWeights;
-        public bool[] clearanceEligible;
-        public float[] sourceClearance;
-        public float[] sourcePrimaryExpansion;
-        public Vector3[] sourceBodyPointLocal;
-        public Vector3[] sourceBodyPointFromRefitLocalOffset;
         public ReFitGeneratedTransferredShapeMetadata[] transferredShapes;
 
         public ReFitGeneratedAssetMetadataData Clone()
@@ -613,9 +350,6 @@ namespace Orbiters.ReFit
                 coverDifferentBaseBody = coverDifferentBaseBody,
                 madeForAnother = madeForAnother,
                 primaryShapeName = primaryShapeName,
-                groupCount = groupCount,
-                targetBodyVertexCount = targetBodyVertexCount,
-                targetBodyTriangleIndexCount = targetBodyTriangleIndexCount,
                 targetBodyBoneCount = targetBodyBoneCount,
                 hasDeltaWorldToLocal = hasDeltaWorldToLocal,
                 deltaWorldToLocal = deltaWorldToLocal,
@@ -625,18 +359,7 @@ namespace Orbiters.ReFit
                 targetBodyShapeBoneValid = targetBodyShapeBoneValid != null
                     ? (bool[])targetBodyShapeBoneValid.Clone()
                     : null,
-                transferTriangles = transferTriangles != null ? (int[])transferTriangles.Clone() : null,
-                transferBarycentrics = transferBarycentrics != null ? (Vector3[])transferBarycentrics.Clone() : null,
                 falloff = falloff != null ? (float[])falloff.Clone() : null,
-                upperBodyHemWeights = upperBodyHemWeights != null ? (float[])upperBodyHemWeights.Clone() : null,
-                openBoundaryWeights = openBoundaryWeights != null ? (float[])openBoundaryWeights.Clone() : null,
-                clearanceEligible = clearanceEligible != null ? (bool[])clearanceEligible.Clone() : null,
-                sourceClearance = sourceClearance != null ? (float[])sourceClearance.Clone() : null,
-                sourcePrimaryExpansion = sourcePrimaryExpansion != null ? (float[])sourcePrimaryExpansion.Clone() : null,
-                sourceBodyPointLocal = sourceBodyPointLocal != null ? (Vector3[])sourceBodyPointLocal.Clone() : null,
-                sourceBodyPointFromRefitLocalOffset = sourceBodyPointFromRefitLocalOffset != null
-                    ? (Vector3[])sourceBodyPointFromRefitLocalOffset.Clone()
-                    : null,
                 transferredShapes = CloneTransferredShapes(transferredShapes)
             };
         }
@@ -702,17 +425,6 @@ namespace Orbiters.ReFit
         public int representativeVertexIndex;
         public int vertexCount;
         public Vector3 localPoint;
-        public int islandPropagationComponentIndex = -1;
-        public int islandPropagationComponentSize;
-        public int islandPropagationSupportComponentIndex = -1;
-        public int islandPropagationSupportGroupIndex = -1;
-        public ReFitIslandPropagationStatus islandPropagationStatus;
-        public string islandPropagationReason;
-        public float islandPropagationSupportDistance;
-        public float islandPropagationReceiverWeight;
-        public float islandPropagationCurrentCorrectionMagnitude;
-        public float islandPropagationTargetCorrectionMagnitude;
-        public float islandPropagationAppliedCorrectionMagnitude;
     }
 
     /// <summary>
@@ -749,16 +461,6 @@ namespace Orbiters.ReFit
         public ReFitProjectionDebugData projectionDebug;
         /// <summary>Reusable source-to-target binding metadata for later target-space blendshape-only passes.</summary>
         public ReFitGeneratedAssetMetadataData generatedMetadata;
-        /// <summary>Aggregate stats for the clearance correction pass, when enabled.</summary>
-        public ReFitClearanceCorrectionStats clearanceCorrectionStats;
-        /// <summary>Debug-only island propagation decisions from the primary clearance correction pass.</summary>
-        public ReFitIslandPropagationDebugData primaryIslandPropagationDebug;
-        /// <summary>Debug-only island propagation decisions from the latest transferred-shape clearance correction pass.</summary>
-        public ReFitIslandPropagationDebugData transferredIslandPropagationDebug;
-        /// <summary>Debug-only primary field before clearance correction.</summary>
-        public Vector3[] debugPrimaryRawLocalDeltas;
-        /// <summary>Debug-only transferred fields before clearance correction, aligned with <see cref="secondaryShapeNames"/>.</summary>
-        public Vector3[][] debugSecondaryRawLocalDeltas;
         /// <summary>Index into <see cref="bones"/> to use as the renderer root bone, -1 if unavailable.</summary>
         public int rootBoneIndex = -1;
         /// <summary>Child-index path of the asset renderer inside the asset root hierarchy.</summary>

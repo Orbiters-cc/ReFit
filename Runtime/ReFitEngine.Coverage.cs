@@ -50,30 +50,6 @@ namespace Orbiters.ReFit
             snapshot.CacheFaceNormals();
         }
 
-        // The followed shapes the target shows back at zero (the passes without the cloth fit fit there): no longer shown, and
-        // the garments worn under it without their own versions of them, which they then add (see CaptureCoverageLayers).
-        private static void ShownAtZero(State state)
-        {
-            foreach (var shape in state.shapes)
-            {
-                if (shape.shown <= 0f) continue;
-                var frame = shape.frames[0];
-                for (int layer = 0; layer < state.coverageLayers.Count; layer++)
-                {
-                    var vertices = state.coverageLayers[layer].worldVertices;
-                    // The layer's version as shown, taken away.
-                    var taken = frame.layerDeltas[layer];
-                    for (int v = 0; v < taken.Length; v++)
-                    {
-                        vertices[v] += taken[v];
-                        taken[v] /= -shape.shown;
-                    }
-                }
-                shape.shown = 0f;
-            }
-            foreach (var layer in state.coverageLayers) LayerNormals(layer);
-        }
-
         // Snapshot inner garments in the same staged target space as the body. All Unity reads stay
         // on the main thread; the coverage solver subsequently sees only vertices and shape arrays.
         private static void CaptureCoverageLayers(State state, NormalizedStage stage)
@@ -110,7 +86,6 @@ namespace Orbiters.ReFit
                 // As authored: without the layer's own refit (its primary shape), body shapes at zero.
                 state.coverageLayersAuthored.Add(state.settings.coverageKeepsLayerOrder
                     ? MeshSnapshot.Capture(renderer, false, AuthoredWeights(stage, renderer), state.Report).worldVertices : null);
-                state.coverageLayersRefitted.Add(!string.IsNullOrEmpty(metadata?.primaryShapeName) && renderer.sharedMesh.GetBlendShapeIndex(metadata.primaryShapeName) >= 0);
                 var scratch = new BlendShapeEvaluation.Scratch(snapshot.worldVertices.Length);
                 foreach (var shape in state.shapes)
                 {

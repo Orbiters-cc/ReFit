@@ -28,16 +28,13 @@ namespace Orbiters.ReFit.Editor.Tests
 
         private static void RunSyntheticChecks(List<string> failures)
         {
-            RunCase(failures, "Drape covers a grown belly and carries a belt with the fabric under each part of it", Drape_CoversBellyAndCarriesRingLocally);
-            RunCase(failures, "Drape stops when the refit is cancelled", Drape_StopsWhenCancelled);
-            RunCase(failures, "Skin the drape covered is not measured against fabric deeper in the body", Drape_LiftedSkinIsNotMeasuredAgainstDeeperFabric);
+            RunCase(failures, "The fit covers a grown belly and carries a belt with the fabric under each part of it", Drape_CoversBellyAndCarriesRingLocally);
+            RunCase(failures, "The fit stops when the refit is cancelled", Drape_StopsWhenCancelled);
             RunCase(failures, "Enclosed skin is hidden inside closed parts only, never under a fluff card", EnclosedSkin_OnlyInsideClosedParts);
             RunCase(failures, "Tiny triangles keep their face normal", FaceNormal_TinyTrianglesKeepTheirDirection);
             RunCase(failures, "A refitted BVH answers like a rebuilt one", Bvh_RefitMatchesRebuild);
             RunCase(failures, "Coarse clothing keeps the depth its edges sagged into the body as authored", AuthoredClearance_SaggingEdgesStayAsAuthored);
             RunCase(failures, "The feet are not the legs: no leg room over them", LegShares_LeaveTheFeetOut);
-            RunCase(failures, "After the cloth fit the legs keep the room the garment has over them: tights close, trousers a centimetre",
-                LegRoom_TheGarmentsOwnOverTheLegs);
             RunCase(failures, "The window locks and snapshots its choices while a run works", Window_LocksChoicesWhileRunning);
             RunCase(failures, "A window run holds the avatar, keeps the original under added shapes and gives a failed fit back",
                 Window_RunKeepsOriginalsAndEarlierFits);
@@ -135,15 +132,7 @@ namespace Orbiters.ReFit.Editor.Tests
 
         // ---- Drape --------------------------------------------------------------------------------------------------------
 
-        private struct DrapeFixture
-        {
-            public MeshSnapshot asset, source, target;
-            public bool[] belt;
-            public int sleeveVertices;
-            public ReFitDrape drape;
-        }
-
-        private static DrapeFixture CreateDrapeFixture()
+        private static (MeshSnapshot asset, int sleeveVertices, Vector3[] fit) FitOverBelly(ReFitReport report, CancellationToken cancellation, Action<float> progress)
         {
             var bodyVertices = new List<Vector3>(); var bodyTriangles = new List<int>();
             AddCylinder(bodyVertices, bodyTriangles, 96, 61, -.3f, .3f, (a, y) => BodyRadius);
@@ -155,25 +144,19 @@ namespace Orbiters.ReFit.Editor.Tests
             var vertices = new List<Vector3>(); var triangles = new List<int>();
             AddCylinder(vertices, triangles, 72, 31, -.15f, .15f, (a, y) => SleeveRadius);
             int sleeve = vertices.Count;
-            var beltVertices = AddRing(vertices, triangles, .112f, BeltThickness, 0f, BeltAround, BeltSection);
+            AddRing(vertices, triangles, .112f, BeltThickness, 0f, BeltAround, BeltSection);
             var asset = Snapshot(vertices, triangles, true);
-            var belt = new bool[asset.GroupCount];
-            foreach (int v in beltVertices) belt[asset.groupOfVertex[v]] = true;
-            var drape = new ReFitDrape(asset, null, source, MeshSnapshot.BuildIndex(source), target, null, null, belt, null);
-            return new DrapeFixture { asset = asset, source = source, target = target, belt = belt, sleeveVertices = sleeve, drape = drape };
+            var cloth = new ReFitClothFit(asset, ReFitClothFitTests.Bindings(asset, source), source, null, cancellation);
+            return (asset, sleeve, cloth.Fit(source, null, ReFitClothFitTests.Laid(source, target), target, target.Index(), null, null, report, progress));
         }
 
         internal static void Drape_CoversBellyAndCarriesRingLocally()
         {
-            var fixture = CreateDrapeFixture();
-            var asset = fixture.asset;
-            var deltas = new Vector3[asset.GroupCount];
             var report = new ReFitReport();
             float progress = -1f;
-            fixture.drape.Apply(fixture.target, null, null, deltas, report, "synthetic belly", CancellationToken.None, t => progress = t);
-            AssertTrue(Mathf.Approximately(progress, 1f), "The drape did not report its progress to the end.");
-            AssertReportContains(report, "drape", "The drape did not report what it covered.");
-            AssertReportDoesNotContain(report, "drape-limited", "The drape left skin showing through the sleeve.");
+            var (asset, sleeveVertices, deltas) = FitOverBelly(report, CancellationToken.None, t => progress = t);
+            AssertTrue(Mathf.Approximately(progress, 1f), "The fit did not report its progress to the end.");
+            AssertReportContains(report, "cloth-fit-drape", "The fit did not report what it draped.");
 
             float worstSleeve = float.MaxValue, backSleeve = 0f, worstBelt = float.MaxValue, backBelt = 0f, frontBelt = 0f;
             float underLow = float.MaxValue, underHigh = 0f;
@@ -185,7 +168,7 @@ namespace Orbiters.ReFit.Editor.Tests
                 float radius = new Vector2(moved.x, moved.z).magnitude;
                 float gap = radius - BellyRadius(AngleOf(moved), moved.y);
                 bool back = Mathf.Sin(angle) < -.5f;
-                if (v < fixture.sleeveVertices)
+                if (v < sleeveVertices)
                 {
                     worstSleeve = Mathf.Min(worstSleeve, gap);
                     if (back) backSleeve = Mathf.Max(backSleeve, deltas[g].magnitude);
@@ -208,19 +191,17 @@ namespace Orbiters.ReFit.Editor.Tests
             for (int i = 0; i < BeltAround; i++)
             {
                 var center = Vector3.zero;
-                for (int j = 0; j < BeltSection; j++) center += Moved(fixture.sleeveVertices + i * BeltSection + j);
+                for (int j = 0; j < BeltSection; j++) center += Moved(sleeveVertices + i * BeltSection + j);
                 center /= BeltSection;
                 for (int j = 0; j < BeltSection; j++)
-                    worstThickness = Mathf.Max(worstThickness, Mathf.Abs((Moved(fixture.sleeveVertices + i * BeltSection + j) - center).magnitude - BeltThickness));
+                    worstThickness = Mathf.Max(worstThickness, Mathf.Abs((Moved(sleeveVertices + i * BeltSection + j) - center).magnitude - BeltThickness));
             }
             Vector3 Moved(int v) => asset.worldVertices[v] + deltas[asset.groupOfVertex[v]];
             AssertLessOrEqual(worstThickness, BeltThickness * .2f, "The belt's tube lost its round cross-section.");
             AssertGreater(worstSleeve, -.0015f, "The draped sleeve still lies inside the grown belly.");
-            AssertLessOrEqual(backSleeve, .001f, "The drape moved fabric where the body did not grow.");
-            AssertGreater(worstBelt, 0f, "A part of the belt sank into the body (a ring carried whole by the largest push).");
+            AssertLessOrEqual(backSleeve, .001f, "The fit moved fabric where the body did not grow.");
+            AssertGreater(worstBelt, 0f, "A part of the belt sank into the body.");
             AssertLessOrEqual(backBelt, .003f, "The back of the belt moved with the belly at the front.");
-            // The drape lifts fabric until skin shows less than its 1 mm tolerance through it, not always to skin plus clearance:
-            // under the belt (whose own faces hide that skin) the sleeve rests near the skin, and the belt rides on it.
             AssertTrue(frontBelt >= underLow - .0005f && frontBelt <= underHigh + .0005f,
                 $"The front of the belt ({frontBelt * 1000:F2}mm) did not follow the fabric under it ({underLow * 1000:F2}-{underHigh * 1000:F2}mm).");
             AssertGreater(frontBelt, BellyDepth - (SleeveRadius - BodyRadius) - .0015f, "The front of the belt did not follow the fabric over the belly.");
@@ -230,77 +211,12 @@ namespace Orbiters.ReFit.Editor.Tests
 
         internal static void Drape_StopsWhenCancelled()
         {
-            var fixture = CreateDrapeFixture();
-            var deltas = new Vector3[fixture.asset.GroupCount];
-            using (var cancellation = new CancellationTokenSource())
-            {
-                cancellation.Cancel();
-                bool stopped = false;
-                try { fixture.drape.Apply(fixture.target, null, null, deltas, new ReFitReport(), "cancelled", cancellation.Token); }
-                catch (OperationCanceledException) { stopped = true; }
-                AssertTrue(stopped, "A cancelled drape kept working.");
-            }
-        }
-
-        // Production reports 55598-55600 (ReFit 0.8.2): "5 skin vertices showed through the clothing (deepest 42.2mm); draped the
-        // fabric out up to 46.2mm; 1 left (deepest 152.0mm)" on three shapes. Skin that the drape lifted its fabric over is
-        // covered: a piece of fabric deeper in the body, behind the lifted fabric, is not that skin showing through, and the
-        // count after the last push must not measure the skin against it (the first count never did: the fabric nearer the
-        // skin was met first).
-        private const float DeepBodyRadius = .2f, DeepSleeveRadius = .205f, DeepPieceDepth = .14f;
-
-        private static float DeepBellyRadius(float angle, float y)
-        {
-            float front = Mathf.Max(0f, Mathf.Sin(angle));
-            float height = Mathf.Clamp01(1f - y * y / (.12f * .12f));
-            return DeepBodyRadius + BellyDepth * front * front * height * height;
-        }
-
-        internal static void Drape_LiftedSkinIsNotMeasuredAgainstDeeperFabric()
-        {
-            var bodyVertices = new List<Vector3>(); var bodyTriangles = new List<int>();
-            AddCylinder(bodyVertices, bodyTriangles, 96, 61, -.3f, .3f, (a, y) => DeepBodyRadius);
-            var source = Snapshot(bodyVertices, bodyTriangles, false);
-            bodyVertices.Clear(); bodyTriangles.Clear();
-            AddCylinder(bodyVertices, bodyTriangles, 96, 61, -.3f, .3f, DeepBellyRadius);
-            var target = Snapshot(bodyVertices, bodyTriangles, false);
-
-            // A sleeve 5 mm over the source (the belly comes 15 mm through it), and a pocket made over the sleeve's front that an
-            // earlier stage left deep inside the body (as the reported fit's coverage left fabric under the skin).
-            var vertices = new List<Vector3>(); var triangles = new List<int>();
-            AddCylinder(vertices, triangles, 96, 31, -.15f, .15f, (a, y) => DeepSleeveRadius);
-            int sleeve = vertices.Count;
-            AddGrid(vertices, triangles, new Vector3(-.03f, -.03f, DeepSleeveRadius + .005f), new Vector3(.06f, 0f, 0f), new Vector3(0f, .06f, 0f), 6);
-            var asset = Snapshot(vertices, triangles, true);
-            var pocket = new bool[asset.GroupCount];
-            for (int v = sleeve; v < vertices.Count; v++) pocket[asset.groupOfVertex[v]] = true;
-            float madeAt = DeepSleeveRadius + .005f, sunk = DeepBellyRadius(Mathf.PI * .5f, 0f) - DeepPieceDepth;
-            var deltas = new Vector3[asset.GroupCount];
-            for (int g = 0; g < deltas.Length; g++)
-                if (pocket[g]) deltas[g] = new Vector3(0f, 0f, sunk - madeAt);
-            var drape = new ReFitDrape(asset, null, source, MeshSnapshot.BuildIndex(source), target, null, null, null, null);
-
-            var report = new ReFitReport();
-            drape.Apply(target, null, null, deltas, report, "deep pocket", CancellationToken.None);
-
-            string Lines(string code) => string.Join(" | ", report.messages.Where(m => m.code == code).Select(m => m.text));
-            string draped = Lines("drape"), limited = Lines("drape-limited");
-            Debug.Log($"[ReFit Tests] Deep pocket drape: {draped}" + (limited.Length > 0 ? $" WARN {limited}" : ""));
-            AssertTrue(draped.Length > 0, "The drape did not report what it covered.");
-
-            float worstSleeve = float.MaxValue, pocketMoved = 0f;
-            for (int v = 0; v < asset.worldVertices.Length; v++)
-            {
-                int g = asset.groupOfVertex[v];
-                var moved = asset.worldVertices[v] + deltas[g];
-                if (v < sleeve) worstSleeve = Mathf.Min(worstSleeve, new Vector2(moved.x, moved.z).magnitude - DeepBellyRadius(AngleOf(moved), moved.y));
-                else pocketMoved = Mathf.Max(pocketMoved, Mathf.Abs(moved.z - sunk));
-            }
-            // The fit itself: the sleeve is draped over the belly, and the pocket the drape found no skin through is left alone.
-            AssertGreater(worstSleeve, -.0015f, "The draped sleeve still lies inside the grown belly.");
-            AssertLessOrEqual(pocketMoved, .0005f, "The drape moved the pocket deep in the body.");
-            AssertReportDoesNotContain(report, "drape-limited",
-                "The skin the sleeve was draped over was measured against the pocket deep behind it: " + limited);
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            bool stopped = false;
+            try { FitOverBelly(null, cancellation.Token, null); }
+            catch (OperationCanceledException) { stopped = true; }
+            AssertTrue(stopped, "A cancelled fit kept working.");
         }
 
         // ---- Enclosed skin ------------------------------------------------------------------------------------------------
@@ -407,7 +323,6 @@ namespace Orbiters.ReFit.Editor.Tests
                 AddCylinder(sleeveVertices, sleeveTriangles, 8, 9, -.1f, .1f, (a, y) => BodyRadius + .004f);
                 var sleeve = Renderer("Sleeve", sleeveVertices, sleeveTriangles);
                 var settings = new ReFitSettings { replaceArmature = false, transferWeights = false, savePrefab = false };
-                ReFitSettingsPresets.ApplyTightness(settings, ReFitAutoSetup.ClothingTightness);
                 computation = new ReFitEngine().Run(new ReFitRequest
                 {
                     mode = ReFitMode.MeshToMesh, assetRenderer = sleeve,
@@ -431,7 +346,6 @@ namespace Orbiters.ReFit.Editor.Tests
 
         // ---- Leg room -----------------------------------------------------------------------------------------------------
 
-        private const float LegRadius = .06f;
 
         // A leg's chain with a helper bone under the foot, and skin weighted along it: only the thighs and shins count.
         internal static void LegShares_LeaveTheFeetOut()
@@ -476,45 +390,6 @@ namespace Orbiters.ReFit.Editor.Tests
                     AssertTrue(Mathf.Abs(shares[v] - expected[v]) < 1e-5f, $"The {skin[v]}'s skin is {shares[v]:F2} the legs', not {expected[v]:F2}.");
             }
             finally { EditorSceneManager.ClosePreviewScene(scene); }
-        }
-
-        // A leg 6 cm round wearing, as the cloth fit laid them, tights 1.5 mm off it and trousers 2 cm off it but at the front,
-        // where they touch it 1 mm off. The coverage after the fit gives the tights the settings' clearance (a centimetre
-        // ballooned them) and the trousers' front the centimetre to crouch in, which the leg's share of the skinning brings.
-        internal static void LegRoom_TheGarmentsOwnOverTheLegs()
-        {
-            var settings = new ReFitSettings { coverDifferentBaseBody = true };
-            float least = settings.clearanceMinimumSafetyDistance;
-            var legVertices = new List<Vector3>(); var legTriangles = new List<int>();
-            AddCylinder(legVertices, legTriangles, 48, 21, 0f, .4f, (a, y) => LegRadius);
-            var leg = Snapshot(legVertices, legTriangles, false);
-            var shares = Enumerable.Repeat(1f, legVertices.Count).ToArray();
-            // Each clothing vertex away from the hems after the coverage: its angle around the leg and its gap over it.
-            List<(float angle, float gap)> Covered(Func<float, float> authoredGap, float[] legs)
-            {
-                var vertices = new List<Vector3>(); var triangles = new List<int>();
-                AddCylinder(vertices, triangles, 48, 21, 0f, .4f, (a, y) => LegRadius + authoredGap(a));
-                var cloth = Snapshot(vertices, triangles, true);
-                var primary = new Vector3[cloth.GroupCount];
-                var report = new ReFitReport();
-                ReFitSurfaceCoverage.RepairPrimary(cloth, leg, primary, null, null, settings, report, null, fitted: true, legs: legs);
-                AssertReportContains(report, "surface-coverage", "The coverage found no support on the leg.");
-                return Enumerable.Range(0, vertices.Count).Where(v => vertices[v].y > .03f && vertices[v].y < .37f).Select(v =>
-                {
-                    var moved = vertices[v] + primary[cloth.groupOfVertex[v]];
-                    return (AngleOf(vertices[v]), new Vector2(moved.x, moved.z).magnitude - LegRadius);
-                }).ToList();
-            }
-
-            var tights = Covered(a => .0015f, shares);
-            AssertLessOrEqual(tights.Max(p => p.gap), least + .0005f, "Tights made 1.5 mm off the leg ballooned over it.");
-            AssertGreater(tights.Min(p => p.gap), least - .0005f, "Tights were left closer than the settings' clearance.");
-
-            float Trousers(float a) => .02f - .019f * Mathf.Pow(Mathf.Max(0f, Mathf.Sin(a)), 4);
-            float Front(List<(float angle, float gap)> points) => points.Where(p => Mathf.Sin(p.angle) > .99f).Min(p => p.gap);
-            AssertGreater(Front(Covered(Trousers, shares)), .008f, "Trousers touching the leg lost the room to crouch in.");
-            AssertLessOrEqual(Front(Covered(Trousers, null)), least + .002f,
-                "The trousers fixture no longer tells the legs' room from the settings' clearance.");
         }
 
         // ---- The window ---------------------------------------------------------------------------------------------------
@@ -792,15 +667,13 @@ namespace Orbiters.ReFit.Editor.Tests
     /// <summary>Test Runner entry points for the synthetic checks (the full suite runs from Tools > Orbiters > ReFit).</summary>
     public sealed class ReFitSyntheticTests
     {
-        [Test] public void DrapeCoversBellyAndCarriesRingLocally() => ReFitDeterministicTestRunner.Drape_CoversBellyAndCarriesRingLocally();
         [Test] public void DrapeStopsWhenCancelled() => ReFitDeterministicTestRunner.Drape_StopsWhenCancelled();
-        [Test] public void DrapeLiftedSkinIsNotMeasuredAgainstDeeperFabric() => ReFitDeterministicTestRunner.Drape_LiftedSkinIsNotMeasuredAgainstDeeperFabric();
+        [Test] public void DrapeCoversBellyAndCarriesRingLocally() => ReFitDeterministicTestRunner.Drape_CoversBellyAndCarriesRingLocally();
         [Test] public void EnclosedSkinOnlyInsideClosedParts() => ReFitDeterministicTestRunner.EnclosedSkin_OnlyInsideClosedParts();
         [Test] public void FaceNormalTinyTriangles() => ReFitDeterministicTestRunner.FaceNormal_TinyTrianglesKeepTheirDirection();
         [Test] public void BvhRefitMatchesRebuild() => ReFitDeterministicTestRunner.Bvh_RefitMatchesRebuild();
         [Test] public void AuthoredClearanceKeepsSaggingEdges() => ReFitDeterministicTestRunner.AuthoredClearance_SaggingEdgesStayAsAuthored();
         [Test] public void LegSharesLeaveTheFeetOut() => ReFitDeterministicTestRunner.LegShares_LeaveTheFeetOut();
-        [Test] public void LegRoomIsTheGarmentsOwn() => ReFitDeterministicTestRunner.LegRoom_TheGarmentsOwnOverTheLegs();
         [Test] public void WindowLocksChoicesWhileRunning() => ReFitDeterministicTestRunner.Window_LocksChoicesWhileRunning();
         [Test] public void WindowRunKeepsOriginalsAndEarlierFits() => ReFitDeterministicTestRunner.Window_RunKeepsOriginalsAndEarlierFits();
     }

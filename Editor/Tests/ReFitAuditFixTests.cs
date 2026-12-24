@@ -8,8 +8,7 @@ using Orbiters.Toolkit.Meshes;
 namespace Orbiters.ReFit.Editor.Tests
 {
     /// <summary>
-    /// Fixes from the 2026-10-28 audit: closest points on collapsed triangles, clearance fields spread over any number of
-    /// rings, shown shapes turning the captured normals, inert staging copies and the four-influence notice.
+    /// Fixes from the 2026-10-28 audit: closest points on collapsed triangles, shown shapes turning the captured normals, inert staging copies and the four-influence notice.
     /// </summary>
     public sealed class ReFitAuditFixTests
     {
@@ -38,75 +37,6 @@ namespace Orbiters.ReFit.Editor.Tests
             var flat = MeshBvh.ClosestPointOnTriangle(new Vector3(.25f, .25f, 1f), Vector3.zero, Vector3.right, Vector3.up, out var flatBary);
             Assert.That((flat - new Vector3(.25f, .25f, 0f)).magnitude, Is.LessThan(1e-6f));
             Assert.That((flatBary - new Vector3(.5f, .25f, .25f)).magnitude, Is.LessThan(1e-6f));
-        }
-
-        [Test]
-        public void ClearanceCorrectionsReachEveryConnectedRing()
-        {
-            // A 100-group strip seeded at one end: every group is connected to the seed, none takes the fallback.
-            const int n = 100;
-            var (groups, localIndex, adjacency) = Chain(n);
-            var field = Field(n);
-            var valid = new bool[n];
-            field.corrections[0] = new Vector3(0f, .01f, 0f);
-            field.receiverWeights[0] = 1f;
-            valid[0] = true;
-            ReFitClearanceCorrection.FillIslandTargetCorrectionField(groups, localIndex, adjacency, field, valid, new Vector3(0f, 0f, .5f));
-            Assert.That(valid.All(v => v), Is.True);
-            for (int i = 0; i < n; i++)
-                Assert.That((field.corrections[i] - new Vector3(0f, .01f, 0f)).magnitude, Is.LessThan(1e-7f), "group " + i);
-        }
-
-        [Test]
-        public void ClearanceFrontierMatchesRoundByRoundFilling()
-        {
-            // Random islands within 48 rings, several seeds and an unreachable piece: the frontier gives exactly what the
-            // former round-by-round scan of every group gave.
-            var random = new System.Random(7);
-            for (int trial = 0; trial < 20; trial++)
-            {
-                int n = 30 + random.Next(170);
-                var adjacency = new List<int>[n + 5];
-                for (int g = 0; g < adjacency.Length; g++) adjacency[g] = new List<int>();
-                // Island groups are 5..n+4 (ids that are not indices), the last tenth stays unconnected to the rest.
-                int reachable = n - n / 10;
-                for (int i = 1; i < n; i++)
-                {
-                    int j = i < reachable ? random.Next(i) : reachable + random.Next(Mathf.Max(1, i - reachable));
-                    if (j == i) continue;
-                    adjacency[i + 5].Add(j + 5);
-                    if (random.NextDouble() < .9) adjacency[j + 5].Add(i + 5); // mostly symmetric
-                }
-                var groups = Enumerable.Range(5, n).ToList();
-                var localIndex = Enumerable.Repeat(-1, n + 5).ToArray();
-                for (int i = 0; i < n; i++) localIndex[i + 5] = i;
-
-                var a = Field(n);
-                var valid = new bool[n];
-                for (int s = 0; s < 4; s++)
-                {
-                    int i = random.Next(reachable);
-                    a.corrections[i] = new Vector3((float)random.NextDouble(), (float)random.NextDouble(), (float)random.NextDouble()) * .02f;
-                    a.receiverWeights[i] = (float)random.NextDouble();
-                    a.supportComponents[i] = s;
-                    a.supportGroups[i] = 100 + s;
-                    a.supportDistances[i] = (float)random.NextDouble();
-                    valid[i] = true;
-                }
-                var b = Copy(a);
-                var validB = (bool[])valid.Clone();
-                var fallback = new Vector3(1f, 2f, 3f);
-                ReFitClearanceCorrection.FillIslandTargetCorrectionField(groups, localIndex, adjacency, a, valid, fallback);
-                RoundByRound(groups, localIndex, adjacency, b, validB, fallback);
-                for (int i = 0; i < n; i++)
-                {
-                    Assert.That(a.corrections[i], Is.EqualTo(b.corrections[i]), $"trial {trial} group {i}");
-                    Assert.That(a.receiverWeights[i], Is.EqualTo(b.receiverWeights[i]));
-                    Assert.That(a.supportComponents[i], Is.EqualTo(b.supportComponents[i]));
-                    Assert.That(a.supportGroups[i], Is.EqualTo(b.supportGroups[i]));
-                    Assert.That(a.supportDistances[i], Is.EqualTo(b.supportDistances[i]));
-                }
-            }
         }
 
         [Test]
@@ -233,119 +163,6 @@ namespace Orbiters.ReFit.Editor.Tests
 
         private static bool Finite(Vector3 v) => !float.IsNaN(v.x + v.y + v.z) && !float.IsInfinity(v.x + v.y + v.z);
 
-        private static (List<int>, int[], List<int>[]) Chain(int n)
-        {
-            var adjacency = new List<int>[n];
-            for (int i = 0; i < n; i++)
-            {
-                adjacency[i] = new List<int>();
-                if (i > 0) adjacency[i].Add(i - 1);
-                if (i < n - 1) adjacency[i].Add(i + 1);
-            }
-            return (Enumerable.Range(0, n).ToList(), Enumerable.Range(0, n).ToArray(), adjacency);
-        }
-
-        private static ReFitClearanceCorrection.IslandTargetCorrectionField Field(int n) => new ReFitClearanceCorrection.IslandTargetCorrectionField
-        {
-            corrections = new Vector3[n],
-            receiverWeights = Enumerable.Repeat(.4f, n).ToArray(),
-            supportComponents = Enumerable.Repeat(-1, n).ToArray(),
-            supportGroups = Enumerable.Repeat(-1, n).ToArray(),
-            supportDistances = Enumerable.Repeat(.3f, n).ToArray(),
-            averageWeight = .4f,
-            maxSupportDistance = .3f,
-            dominantSupportComponent = -1,
-            dominantSupportGroup = -1,
-        };
-
-        private static ReFitClearanceCorrection.IslandTargetCorrectionField Copy(ReFitClearanceCorrection.IslandTargetCorrectionField f)
-        {
-            var copy = f;
-            copy.corrections = (Vector3[])f.corrections.Clone();
-            copy.receiverWeights = (float[])f.receiverWeights.Clone();
-            copy.supportComponents = (int[])f.supportComponents.Clone();
-            copy.supportGroups = (int[])f.supportGroups.Clone();
-            copy.supportDistances = (float[])f.supportDistances.Clone();
-            return copy;
-        }
-
-        // The filling as it was before the frontier (48 rounds over every group), the reference for short islands.
-        private static void RoundByRound(List<int> groups, int[] localIndex, List<int>[] adjacency,
-            ReFitClearanceCorrection.IslandTargetCorrectionField field, bool[] valid, Vector3 fallback)
-        {
-            var fill = new Vector3[field.corrections.Length];
-            var fillWeight = new float[field.corrections.Length];
-            var fillSupportComponent = new int[field.corrections.Length];
-            var fillSupportGroup = new int[field.corrections.Length];
-            var fillSupportDistance = new float[field.corrections.Length];
-            var fillValid = new bool[field.corrections.Length];
-            for (int iteration = 0; iteration < 48; iteration++)
-            {
-                bool changed = false;
-                System.Array.Clear(fillValid, 0, fillValid.Length);
-                for (int i = 0; i < groups.Count; i++)
-                {
-                    if (valid[i]) continue;
-                    int g = groups[i];
-                    if (adjacency == null || g < 0 || g >= adjacency.Length || adjacency[g] == null) continue;
-                    Vector3 total = Vector3.zero;
-                    float weightTotal = 0f;
-                    int count = 0;
-                    int bestSupportComponent = field.dominantSupportComponent;
-                    int bestSupportGroup = field.dominantSupportGroup;
-                    float bestWeight = -1f;
-                    float maxDistance = 0f;
-                    var neighbors = adjacency[g];
-                    for (int n = 0; n < neighbors.Count; n++)
-                    {
-                        int nb = neighbors[n];
-                        if (nb < 0 || nb >= localIndex.Length) continue;
-                        int local = localIndex[nb];
-                        if (local < 0 || !valid[local]) continue;
-                        float weight = Mathf.Max(0.05f, field.receiverWeights[local]);
-                        total += field.corrections[local] * weight;
-                        weightTotal += weight;
-                        count++;
-                        maxDistance = Mathf.Max(maxDistance, field.supportDistances[local]);
-                        if (weight > bestWeight)
-                        {
-                            bestWeight = weight;
-                            bestSupportComponent = field.supportComponents[local];
-                            bestSupportGroup = field.supportGroups[local];
-                        }
-                    }
-                    if (count <= 0 || weightTotal <= 1e-6f) continue;
-                    fill[i] = total / weightTotal;
-                    fillWeight[i] = Mathf.Clamp01(weightTotal / count);
-                    fillSupportComponent[i] = bestSupportComponent;
-                    fillSupportGroup[i] = bestSupportGroup;
-                    fillSupportDistance[i] = maxDistance;
-                    fillValid[i] = true;
-                    changed = true;
-                }
-                if (!changed) break;
-                for (int i = 0; i < fillValid.Length; i++)
-                {
-                    if (!fillValid[i]) continue;
-                    field.corrections[i] = fill[i];
-                    field.receiverWeights[i] = fillWeight[i];
-                    field.supportComponents[i] = fillSupportComponent[i];
-                    field.supportGroups[i] = fillSupportGroup[i];
-                    field.supportDistances[i] = fillSupportDistance[i];
-                    valid[i] = true;
-                }
-            }
-            for (int i = 0; i < valid.Length; i++)
-            {
-                if (valid[i]) continue;
-                field.corrections[i] = fallback;
-                field.receiverWeights[i] = field.averageWeight;
-                field.supportComponents[i] = field.dominantSupportComponent;
-                field.supportGroups[i] = field.dominantSupportGroup;
-                field.supportDistances[i] = field.maxSupportDistance;
-                valid[i] = true;
-            }
-        }
     }
 
 }

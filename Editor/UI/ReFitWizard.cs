@@ -99,11 +99,6 @@ namespace Orbiters.ReFit.Editor
         [SerializeField] private ReFitMode mode = ReFitMode.Blendshape;
         [SerializeField] private ReFitSettings settings = new ReFitSettings();
         [SerializeField] private bool shapesOpen;
-        [SerializeField] private bool clearanceAdvanced;
-        [SerializeField] private bool clearanceTightnessKnown = true;
-        [SerializeField] private float clearanceTightnessPreset = 0.5f;
-        [SerializeField] private bool clearanceTightnessUserChosen;
-        [SerializeField] private bool assetIsClothing;
         // Was the asset made for this exact avatar? If not, ReFit also moves it out of the body where it clips.
         [SerializeField] private bool madeForAvatar = true;
         // Not made for it: refit the other parts of its outfit with it, innermost first, so their layers stay in order.
@@ -340,7 +335,6 @@ namespace Orbiters.ReFit.Editor
             madeFor = MadeFor.Target;
             blendshapes.Clear(); activeShapes.Clear();
             mode = ReFitMode.Blendshape;
-            ResetTightnessChoice();
             madeForAvatar = true; refitOutfit = true; outfitResults.Clear();
             ClearMotion();
             validateReport = null; validateKey = null; lastResult = null;

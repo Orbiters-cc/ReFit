@@ -15,7 +15,7 @@ namespace Orbiters.ReFit.Editor
     /// <summary>
     /// The wizard's smart defaults, read from the scene without changing it: the avatars, the clothing worn on them, the
     /// avatar a piece is worn on, its body, the base it was made from when an Orbiters tool knows it (MCB custom bases), the
-    /// body shapes the avatar keeps switched on under the clothing, and how snug it should fit.
+    /// body shapes the avatar keeps switched on under the clothing.
     /// </summary>
     internal static class ReFitAutoSetup
     {
@@ -23,8 +23,6 @@ namespace Orbiters.ReFit.Editor
         internal const float ShapeMinMove = 0.0015f;
         /// <summary>How far around the clothing the body counts as under it (metres).</summary>
         internal const float ShapeReach = 0.03f;
-        internal const float ClothingTightness = 0.93f;
-        internal const float AccessoryTightness = 0f;
 
         /// <summary>Humanoid or VRChat avatars of the open scenes, in hierarchy order.</summary>
         internal static List<GameObject> SceneAvatars()
@@ -148,10 +146,6 @@ namespace Orbiters.ReFit.Editor
         /// <summary>Skinned meshes inside a project file or loose object, for picking one to refit.</summary>
         internal static List<SkinnedMeshRenderer> Meshes(GameObject item) => item == null ? new List<SkinnedMeshRenderer>()
             : item.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.sharedMesh != null).ToList();
-
-        /// <summary>How snug it fits by default: clothing (underwear included) tight, accessories loose.</summary>
-        internal static float DefaultTightness(SkinnedMeshRenderer clothing, GameObject avatar) =>
-            ReFitClothingDetection.IsClothing(clothing, avatar) ? ClothingTightness : AccessoryTightness;
 
         /// <summary>The custom base an Orbiters tool (MCB) knows the avatar uses, when it can give its original base.</summary>
         internal static CustomBaseInfo OriginalBase(GameObject avatar)

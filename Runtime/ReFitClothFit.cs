@@ -329,9 +329,37 @@ namespace Orbiters.ReFit
             steps.Lap("elastic system");
             report?.Info("cloth-fit-timing", "Setting up the drape: " + steps);
             if (resting) return null;
-            return Drape(authored, motions, target, solidIndex, candidates, Array.ConvertAll(points, p => p.gap), skinGap,
+            var fit = Draped(.4f, .9f);
+            if (wrapping || resized) return Checked(fit);
+            // 4. What still sticks out of it a little (the tips of short fur) goes under it too.
+            var normals = (Vector3[])target.worldNormals.Clone();
+            var low = LowIslands(target, authored, fit, covered, main, head, hidden, enclosed, hem ?? HemDistance(), normals);
+            if (low.Count == 0) return Checked(fit);
+            grown ??= new bool[targetCount];
+            raised ??= new Vector3[groupCount];
+            startSurface ??= MeshSnapshot.FromWorld(start, groupTriangles, false);
+            foreach (int t in low) { grown[t] = covered[t] = beside[t] = true; skinArea[t] = Mathf.Max(skinArea[t], TipArea); }
+            target = new MeshSnapshot { worldVertices = target.worldVertices, worldNormals = normals, triangles = target.triangles, hiddenTriangles = target.hiddenTriangles };
+            target.CacheFaceNormals();
+            BuildSolid(target, main, beside, enclosed);
+            candidateList.RemoveAll(low.Contains);
+            candidateList.AddRange(low);
+            candidates = SkinGaps(candidateList.ToArray(), counterpartPoint, counterpartNormal, sunk, authoredSurface, authoredIndex, 0f, grown, target, startSurface, startIndex);
+            for (int c = 0; c < candidates.Length; c++)
+                if (low.Contains(candidates[c])) counterpartPoint[candidates[c]] = target.worldVertices[candidates[c]] - At(motions, skinCover[c]);
+            report?.Info("cloth-fit-low", $"{low.Count} skin vertices stuck out of the fit in small islands: it goes over them.");
+            return Checked(Draped(.9f, 1f));
+
+            Vector3[] Checked(Vector3[] fitted)
+            {
+                Limited(authored, fitted, target, solidIndex, candidates, report, "the fit");
+                return fitted;
+            }
+
+            Vector3[] Draped(float from, float to) => Drape(authored, motions, target, solidIndex, candidates, Array.ConvertAll(points, p => p.gap), skinGap,
                 Array.ConvertAll(points, p => p.lack + p.apart), skinLack, Array.ConvertAll(points, p => p.motion),
-                Array.ConvertAll(candidates, t => target.worldVertices[t] - counterpartPoint[t]), Array.ConvertAll(points, p => p.at), report, "the fit", p => progress?.Invoke(.4f + .6f * p));
+                Array.ConvertAll(candidates, t => target.worldVertices[t] - counterpartPoint[t]), Array.ConvertAll(points, p => p.at), report, "the fit",
+                p => progress?.Invoke(from + (to - from) * p));
         }
 
         // ------------------------------------------------------------------
@@ -399,9 +427,11 @@ namespace Orbiters.ReFit
             var rooms = new float[shapeCandidates.Length];
             for (int c = 0; c < rooms.Length; c++)
                 rooms[c] = Mathf.Min(skinGap[c], ShapeRoom + ShapeShare * (shapeMotion[shapeCandidates[c]] - At(motions, skinCover[c])).magnitude);
-            return Drape(fitted, motions, body, solid, shapeCandidates, shapeGaps, rooms, shapeLack, skinLack,
+            var move = Drape(fitted, motions, body, solid, shapeCandidates, shapeGaps, rooms, shapeLack, skinLack,
                 Array.ConvertAll(points, p => motions[p.a] * p.bary.x + motions[p.b] * p.bary.y + motions[p.c] * p.bary.z),
                 Array.ConvertAll(shapeCandidates, t => shapeMotion[t]), null, report, "'" + shapeName + "'", null);
+            Limited(fitted, move, body, solid, shapeCandidates, report, "'" + shapeName + "'");
+            return move;
         }
 
         // Small pieces (a chain's links, a button) move as one: each piece takes the rigid motion (a turn and a move) closest to

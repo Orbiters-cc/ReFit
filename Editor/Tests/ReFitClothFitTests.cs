@@ -236,7 +236,21 @@ namespace Orbiters.ReFit.Editor.Tests
             Assert.That(LeastRoomOver(body.worldVertices, Fitted(cloth, Fit(body, cloth, body, true, out _)), cloth), Is.GreaterThan(-.0001f));
         }
 
-        private static float Peak(Vector3 p, float height) => height * Mathf.Exp(-((p.x - .025f) * (p.x - .025f) + (p.y - .425f) * (p.y - .425f)) / .00018f);
+        [Test]
+        public void AShortSpikeGoesUnderTheFabricALongOneThroughIt()
+        {
+            var flat = Sheet(65, 0f);
+            var cloth = Sheet(7, .005f);
+            float Out(float height)
+            {
+                var body = MeshSnapshot.FromWorld(flat.worldVertices.Select(p => p + Vector3.forward * Peak(p, height, .000032f)).ToArray(), flat.triangles, true);
+                return -LeastRoomOver(body.worldVertices, Fitted(cloth, Fit(flat, cloth, body, false, out _)), cloth);
+            }
+            Assert.That(Out(.02f), Is.LessThan(.0015f), "It goes over a short one, which it was not made over.");
+            Assert.That(Out(.06f), Is.GreaterThan(.04f), "A long one comes through whole.");
+        }
+
+        private static float Peak(Vector3 p, float height, float width = .00018f) => height * Mathf.Exp(-((p.x - .025f) * (p.x - .025f) + (p.y - .425f) * (p.y - .425f)) / width);
 
         private static float LeastRoomOver(IEnumerable<Vector3> skin, Vector3[] fitted, MeshSnapshot cloth)
         {

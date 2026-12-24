@@ -82,15 +82,19 @@ body or the shapes it shows, and shapes are draped by the same fit in either cas
   whichever is larger; 15 cm at most), weighted down from the nearest; skin the authored fabric covers drives it, other
   skin only where none is under it. Pieces smaller than 3 cm (a chain's links, a button) move rigidly: the turn and
   move closest to their groups' motions (`RigidFit`, Horn's unit quaternions), the turn at most 30 degrees.
-- **From coarse to fine.** Eight rounds find where the clothing as a whole goes, its bending spread over 8 cm; the rounds after
-  let it follow the body, over 3 cm (1.4 cm where the fabric itself is finer).
+- **Follow, give way far, settle close.** The clothing first takes the motion asked of it, bending over 3 cm; what a solve
+  leaves out is asked of it again, twice, so it neither stands off a slimmer limb nor lags behind a shape. Eight rounds with
+  the contacts then find where it gives way as a whole, its bending spread over 8 cm. In the rounds after, over 3 cm (1.4 cm
+  where the fabric itself is finer), it goes half the way back to the motion it took first, as far as the contacts let it.
+  Fabric over skin that holds nothing (around a tail the source has not) goes back only while it stays 3 mm clear of it, and
+  a contact still lacking more than 1.4 cm by then is skin at odds with other skin and is let go.
 - **The elastic clothing** (`ReFitElasticCloth`). The fit is the displacement of least energy: bending (squared cotangent
   Laplacian of the displacement, over about 3 cm) and stretching, each group's wish for its motion, ties, contacts. Only
   the displacement is smoothed, so authored wrinkles stay, and a contact lifts the fabric around it without a crease or a
   spike. A wish counts less the farther the fabric is from the skin, the less alike the motions of the skin around it
   (an armpit), the more it differs from its neighbours' wishes, and the farther its skin was laid from the target: there
   the fabric follows the fabric around it. Separate pieces and linings within 1.2 cm of other fabric are tied to it
-  (buttons, belts). Conjugate gradients with a 3x3 block per group, Burst, one thread, strict floating point: the same
+  (buttons, belts), and pieces hanging farther off it (a lace) to the fabric between them and the skin, less the farther. Conjugate gradients with a 3x3 block per group, Burst, one thread, strict floating point: the same
   bits every time.
 - **Coverage.** A target vertex is covered where its counterpart on the source (the registered source within 1.2 cm,
   facing the same way; for main skin farther away, the registered source met along its normal, 30 cm inward or 5 cm
@@ -99,7 +103,8 @@ body or the shapes it shows, and shapes are draped by the same fit in either cas
   surface met straight and tilted out of it is met from behind: the closed end of a neck, parts shrunk away), nor fluff the
   source lacks. A part of the target's body at least 5 cm thick that the source lacks (a larger chest), or whose
   counterpart was only met along its normal (hips twice the source's), is: the fabric is first moved out of it along the
-  fabric's own way out, up to 30 cm, and may slide by half of that more.
+  fabric's own way out, up to 30 cm, where that skin is the first the way out meets (past other skin it goes through the
+  other thigh), and may slide by half of that more.
 - **Parts of the body lie on one side of the fabric.** A separate part of the body's skin (a tuft, a feather card, a horn) lies
   wholly over the fabric or wholly under it, as the clothing was made over the source's (`PieceSkin`, `FollowSkin`): cut in
   two by it, tips came through on their own. Where it lies over, the fabric passes in the room there is above the body's own
@@ -108,8 +113,8 @@ body or the shapes it shows, and shapes are draped by the same fit in either cas
   over all its matched skin, as thin links and hems cover none of what they rest on), and covered skin under
   the fabric that covered it, by the room they had as made over any skin in the open (0.6 to 3 mm; less, or negative, where
   the clothing was made closer: a strap pressing in keeps what it had). They only push. Up to 14 rounds find the contacts
-  where the fabric lies and solve three times with those wanting, stiffening over the first eight; they stop once 0.2 % of
-  the points want more than 1 mm (one to three rounds for clothing made for the body). Skin held in one round stays watched
+  where the fabric lies and solve three times with those wanting, stiffening over the first eight; they stop once no more than
+  0.05 % of the points want more than 1 mm (one to three rounds for clothing made for the body). Skin held in one round stays watched
   in the next, and where skin presses on skin (thighs, buttocks) and not all can be met, the round lacking the least is kept. A contact is only with its own skin and fabric: within
   3 cm (and the slide) of the skin it was made over, of the same limb or the torso, and asking for no more than the motion
   of its skin, what it lacked as made and 4 mm. More is another limb, a mane, another layer.

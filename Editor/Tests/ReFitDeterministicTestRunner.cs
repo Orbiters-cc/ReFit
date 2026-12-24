@@ -912,12 +912,11 @@ namespace Orbiters.ReFit.Editor.Tests
                     Debug.Log(
                         $"[ReFit Tests] Detached transferred lace: least={artifacts.minCorrection * 1000f:0.###}mm, " +
                         $"jump={artifacts.maxCorrectionJump * 1000f:0.###}mm, edgeRatio={artifacts.maxEdgeRatio:0.###}, " +
-                        $"surfaceResidual95={surface.p95SupportResidual * 1000f:0.###}mm, distanceDrift95={surface.p95DistanceDrift * 1000f:0.###}mm");
+                        $"surfaceResidual95={surface.p95SupportResidual * 1000f:0.###}mm, most={surface.maxSupportResidual * 1000f:0.###}mm, distanceDrift95={surface.p95DistanceDrift * 1000f:0.###}mm");
 
-                    AssertGreater(artifacts.minCorrection, 0.002f,
-                        "A part of the lace stayed where it was while the clothing under it moved.");
-                    AssertLessOrEqual(surface.p95SupportResidual, 0.013f,
-                        "The lace did not follow the clothing under it.");
+                    // Every part of it: the clothing's lower end, over a body that does not move there, stays too.
+                    AssertLessOrEqual(surface.maxSupportResidual, 0.013f,
+                        "A part of the lace did not follow the clothing under it.");
                     AssertLessOrEqual(surface.p95DistanceDrift, 0.012f,
                         "The lace left the clothing it lies on.");
                     AssertLessOrEqual(artifacts.maxCorrectionJump, 0.012f,

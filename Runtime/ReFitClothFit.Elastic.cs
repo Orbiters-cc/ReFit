@@ -16,7 +16,7 @@ namespace Orbiters.ReFit
         // How closely the fabric follows the motion asked of it; the reach of a push over it in the first rounds, and in those after,
         // which take it back by Settled of what the first pushed it off that motion, as far as the contacts let it.
         private const double FollowReach = .03, WideReach = .08, FineReach = .03;
-        private const int WideRounds = 8, FollowPasses = 3;
+        private const int WideRounds = 8, FollowPasses = 2;
         private const float Settled = .5f;
         // What the first rounds leave a contact lacking beyond this is no bump under the fabric but skin at odds with other skin.
         private const float FineMost = .014f;
@@ -600,9 +600,9 @@ namespace Orbiters.ReFit
                 {
                     from = Motions();
                     Array.Clear(beyond, 0, beyond.Length);
-                    var stays = OverOtherSkin();
                     var back = new Vector3[groupCount];
-                    for (int g = 0; g < groupCount; g++) if (!stays[g]) back[g] = (followed[g] - from[g]) * Settled;
+                    for (int g = 0; g < groupCount; g++) back[g] = (followed[g] - from[g]) * Settled;
+                    StayOverOtherSkin(back);
                     workspace = new ReFitElasticCloth.Workspace(back);
                 }
                 worst = FindContacts();
@@ -654,22 +654,25 @@ namespace Orbiters.ReFit
                 surface.CacheFaceNormals();
             }
 
-            // The fabric over skin that is no candidate (around a tail the source has not): nothing would hold it out of that.
-            bool[] OverOtherSkin()
+            // Skin that is no candidate (around a tail the source has not) holds nothing out of it: the fabric over it stays where
+            // going back would press on it.
+            void StayOverOtherSkin(Vector3[] back)
             {
-                var over = new bool[groupCount];
+                var stays = new bool[groupCount];
                 var hidden = body.HiddenVertices();
                 var known = new bool[body.worldVertices.Length];
                 foreach (int t in candidates) known[t] = true;
                 Parallel.For(0, known.Length, t =>
                 {
                     if (known[t] || hidden != null && hidden[t]) return;
-                    var hit = index.Ray(body.worldVertices[t], body.worldNormals[t], CoverReach, true, SurfaceRules.Facing(surface.FaceNormals, body.worldNormals[t], Facing));
+                    var up = body.worldNormals[t];
+                    var hit = index.Ray(body.worldVertices[t], up, CoverReach, true, SurfaceRules.Facing(surface.FaceNormals, up, Facing));
                     if (!hit.Found) return;
                     var cover = Covering(hit);
-                    over[cover.a] = over[cover.b] = over[cover.c] = true;
+                    var way = back[cover.a] * cover.bary.x + back[cover.b] * cover.bary.y + back[cover.c] * cover.bary.z;
+                    if (hit.Distance + Vector3.Dot(way, up) < MaxClearance) stays[cover.a] = stays[cover.b] = stays[cover.c] = true;
                 });
-                return over;
+                for (int g = 0; g < groupCount; g++) if (stays[g]) back[g] = Vector3.zero;
             }
 
             // The contacts near: the deepest shortfall.

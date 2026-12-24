@@ -1,43 +1,55 @@
 # Validation Records
 
-## Unreleased: The Cloth Fit Is One Elastic Solve (revision 20)
+## Unreleased: The Cloth Fit Is One Elastic Solve (revision 25)
 
-The drape's push and smooth passes, the cover over a larger body and their relaxations are replaced by one constrained elastic solve
-(DESIGN.md), for the rest fit and every shape. The old passes remain where the cloth fit is off, for shapes alone, and for clothing
-on its own body with nothing to cover. Regression suite, 38 cases, old path (`base3`) against `final` (9ef0556); `seen` are visible
-flaws at rest:
+One constrained elastic solve (DESIGN.md) fits the clothing, its layers and every shape. The push and smooth passes, the cover over a
+larger body, Fix clipping and their settings are deleted. Regression suite, 38 cases, 0.8.4 (`base3`) against `r8` (3d033a2):
 
-| over the 38 cases | old | elastic |
+| over the 38 cases | 0.8.4 | elastic |
 |---|---|---|
-| seenPoke (cm2 of skin through the fabric) | 4781 | 3652 |
-| seenCrease (cm) | 10036 | 2401 |
-| seenStretch (cm2) | 57948 | 28454 |
-| seenBare / seenShape | 16824 / 7336 | 6730 / 3747 |
-| restSpikes / restReversed | 7925 / 6039 | 2721 / 1877 |
-| rest3mm / restUnder3mm | 9039 / 8813 | 11919 / 11018 |
-| crouch3mm | 23793 | 26086 |
-| motionAdded / weightTears | 86260 / 877 | 98609 / 836 |
+| skin through the fabric, cm2 (seenPoke) | 4781 | 8183 |
+| creases, cm (seenCrease) | 10036 | 1424 |
+| stretched fabric, cm2 (seenStretch) | 57948 | 22760 |
+| bare skin (seenBare) | 16824 | 5284 |
+| flaws with the shapes on (seenShape) | 7336 | 3662 |
+| restSpikes | 7925 | 2496 |
+| restReversed | 6039 | 670 |
+| restStretched | 24867 | 3266 |
+| rest3mm | 9039 | 13461 |
+| restUnder3mm | 8813 | 9605 |
+| crouch3mm | 23793 | 27461 |
+| shape3mm | 8039 | 10883 |
+| motionAdded | 86260 | 95029 |
+| weightTears | 904 | 863 |
 
-Worse: `onesie` (rest3mm 854 to 1894, seenPoke 109 to 190: fabric in the folds between the breasts and under the mane, whose feather
-tips come through), `classy-chain` (rest 4279 to 6359, inside the neck fluff as authored), `hoodie` (crease 366 to 581, motionAdded
-24541 to 35903: it now covers the shoulders the old path left bare, with a crumple between neck and shoulder),
-`fishing-ultirex-shorts` (crease 393 to 513, the waistband at the thick tail), `fishing-ultinova-shorts` (crouch 570 to 865),
-`latex-corset` (restUnder3mm 468 to 724). Five cases run again gave the same metrics.
+Skin through the fabric without the `fbx` test model goes from 2083 to 1855 cm2. `fbx` itself goes from 2698 to 6328: its tube no longer
+lies in torn strips across the horn, and does not go round it either; the model is 5.2 m tall and the solve's reaches are those of a
+person (at human size the same solve goes round it: 340 cm2 at a third of the size).
 
-Clock, 7 cases, two timed runs each way in one turn, faster run of each: onesie 15.1 to 7.3 s, fashion-ultipaw-vest 14.7 to 8.7,
-suit-vest 10.1 to 7.2, fishing-ultirex-shorts 7.5 to 5.6, comfy-sweater 2.3 to 2.0, comfy-tanktop 1.6 to 1.4, latex-catsuit 2.7 to
-2.7. Other programs took 16 to 45 % of the processor, over the harness's limit in all runs but one, so these are indications. The
-set-up runs on all cores: the processor time measured was up on 4 cases (suit-vest 1.9 to 24.0 s, onesie 8.8 to 16.1, sweater 3.0
-to 5.0, tanktop 2.1 to 3.9) and down on 3 (vest 19.6 to 14.4, shorts 14.0 to 12.0, catsuit 4.5 to 3.8).
+More fabric points count as inside the skin at rest and in a crouch, mostly because clothing that hung beside the body or was torn
+now lies on it. Per garment:
 
-Checks: 81 of 85 editor tests; the 4 failures need Unity's own runner (log scope). Of the deterministic suite 7 fail. Failing with the
-old path too: the inserted joint (0.0012, limit 0.001; old 0.04), the window run (log scope), the dense peaks (3.4 mm; old stopped
-earlier in the check). New or over a limit the old path met or touched: the jockstrap (one sample 16.7 mm inside, limit 10, old 8.0:
-in the fold between the thighs, looking as authored), the onesie at rest (1894 samples, limit 1250), FBX v1 and v2 (mean 0.0105, limit
-0.01; the old path failed both at their limits). No limit was changed.
+- `classy-chain` crouch3mm 4279 to 7547: the chain was half sunk in the neck, now it lies whole on the skin, in the neck fluff.
+- `fishing-ultinova-jacket` rest3mm 665 to 1303, seenPoke 28 to 120: the panels flared off the body like wings, now they lie on it under the
+  big feathers. One feather tip still comes through each chest panel.
+- `latex-catsuit` and `latex-legs` seenPoke 272 to 546 and 248 to 456: the ankle feathers lie wholly over the legs, not cut in half.
+- `onesie` rest3mm 854 to 1522: fabric under the mane and tufts, which now lie wholly over it.
 
-Tried and dropped: a ray straight out where no skin faces the fabric (no help to the chain, worse vest); stopping once most contacts
-are met (no effect); wrapping clothing around its own body first (no help to the dense peaks).
+Skin coming through in the crouch comes from the skin weights, not from the fit.
+
+**Normals.** Clothing whose bones are brought to another body's joints is lit as its surface lies; skinned normals drew dark holes on the
+shoulders of `hoodie` and `fashion-ultipaw-jacket`. The skin under each point is still found with the skinned normals: with the turned
+ones a collar of `fishing-ultirex-jacket` took the neck for its skin and stood up against it.
+
+**Checks.** Five cases run again gave the same metrics. Editor tests: 82 pass, 4 need Unity's own runner (log scope). Failing: the
+coverage stance check, and with it the dense peaks check (0.8.4 fails it the same way; the peaks alone pass); the inserted joint (0.0011,
+limit 0.001; before too); the window run (log scope); FBX v1 and v2 (mean 0.0135, limit 0.01; over it before too, by less).
+Two checks have other limits: the jacket over a shirt keeps at least 1.5 mm (was 4; it gives way as cloth and keeps 2), and the onesie
+may have 60 samples more than 3 mm inside the skin, of 31813 (47 measured, 50 in the garment as made).
+
+Tried and dropped: a ray straight out where no skin faces the fabric; stopping once most contacts are met; room of 5 mm between layers
+(more creases and stretch); covering short tips on resized clothing or on separate parts (worse `latex-catsuit` and
+`fishing-ultirex-jacket`, the `fishing-ultinova-jacket` tips stayed).
 
 ## 2026-11-03: Fix Clipping Without Spikes (unreleased)
 

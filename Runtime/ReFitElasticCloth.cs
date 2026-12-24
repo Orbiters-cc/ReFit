@@ -54,8 +54,13 @@ namespace Orbiters.ReFit
         {
             count = positions.Length;
             this.ties = ties.ToArray();
-            var lengths = new Dictionary<long, double>();
             area = new double[count];
+            start = new int[count + 1];
+            for (int g = 0; g < count; g++) start[g + 1] = start[g] + adjacency[g].Count;
+            next = new int[start[count]];
+            for (int g = 0; g < count; g++)
+                for (int k = 0; k < adjacency[g].Count; k++) next[start[g] + k] = adjacency[g][k];
+            edge = new double[next.Length];
             for (int t = 0; t + 2 < triangles.Length; t += 3)
             {
                 double twice = Vector3.Cross(positions[triangles[t + 1]] - positions[triangles[t]], positions[triangles[t + 2]] - positions[triangles[t]]).magnitude;
@@ -64,24 +69,16 @@ namespace Orbiters.ReFit
                     int o = triangles[t + k], i = triangles[t + (k + 1) % 3], j = triangles[t + (k + 2) % 3];
                     area[o] += twice / 6;
                     double cotangent = twice > 1e-12 ? Vector3.Dot(positions[i] - positions[o], positions[j] - positions[o]) / twice : 0;
-                    long key = Key(i, j);
-                    lengths.TryGetValue(key, out double sum);
-                    lengths[key] = sum + cotangent * .5;
+                    Add(i, j, cotangent * .5);
+                    Add(j, i, cotangent * .5);
                 }
             }
             for (int g = 0; g < count; g++) area[g] = Math.Max(area[g], LeastArea);
-            start = new int[count + 1];
-            for (int g = 0; g < count; g++) start[g + 1] = start[g] + adjacency[g].Count;
-            next = new int[start[count]];
-            edge = new double[next.Length];
             total = new double[count];
             for (int g = 0; g < count; g++)
-                for (int k = 0; k < adjacency[g].Count; k++)
+                for (int e = start[g]; e < start[g + 1]; e++)
                 {
-                    int e = start[g] + k;
-                    next[e] = adjacency[g][k];
-                    lengths.TryGetValue(Key(g, next[e]), out double w);
-                    edge[e] = Math.Min(MostCotangent, Math.Max(LeastCotangent, w));
+                    edge[e] = Math.Min(MostCotangent, Math.Max(LeastCotangent, edge[e]));
                     total[g] += edge[e];
                 }
             double bend = Bend * Bend * Bend * Bend, stretch = Stretch * Stretch;
@@ -105,7 +102,11 @@ namespace Orbiters.ReFit
             }
         }
 
-        private static long Key(int a, int b) => a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
+        private void Add(int from, int to, double weight)
+        {
+            for (int e = start[from]; e < start[from + 1]; e++)
+                if (next[e] == to) { edge[e] += weight; return; }
+        }
 
         /// <summary>
         /// The displacement of least energy for these wishes and contacts, from <paramref name="move"/> (a guess, replaced). On the

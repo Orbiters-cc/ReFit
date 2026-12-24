@@ -65,52 +65,62 @@ in `MCBIntegrationService`, not repeated in commission UI code.
    normal. Neighbouring clothing points keep neighbouring counterparts, where independent nearest points jump into
    creases and onto fluff. On the Novabeast to Ultinova bodies the registered source lies on the target within 1 mm
    (95 %), on the Hypernova within 15 mm (its larger fluff has no source counterpart).
-   The registration is not used, and the passes below take over, where it cannot reach the target under the clothing
-   (a body scaled far beyond the base): when 15 % of the clothing within 10 cm of the skin lies 3 cm or more from the
-   skin met along the source normal (`registrationDisagreementLimit`) and the laid source is more than 1 cm from the
-   target skin under 10 % of that clothing. Laid that close, the registration is trusted over the normal, which meets
-   fluff, feathers or another sheet of a body sculpted in layers (the Rexouium jacket on the Ultirex: 68 % disagreed with
-   the source laid within 1 mm). Bodies laid onto each other are kept (three in memory, twelve in the project's
-   `Library/ReFit`, keyed by every input and the algorithm's revision): refitting several pieces between the same bodies,
-   or again in a later session, lays them once.
+   Registered points are trusted by how near they lie to the target skin (`ReFitClothFit` below), also between bodies far
+   from each other (hips twice the base's). Two copies of one body are not laid onto each other: every point is its own, and
+   clothing on them takes the cloth fit only to cover the body or over the shapes it shows (its tightness settings, else).
+   Bodies laid onto each other are kept (three in memory, twelve in the project's `Library/ReFit`, keyed by every input and
+   the algorithm's revision): refitting several pieces between the same bodies, or again in a later session, lays them once.
 
 ## Deformation and Skinning
 
-With the registration, `ReFitClothFit` (`clothFit`) fits mesh refits like cloth, in place of the displacement,
-clearance, coverage and drape passes below:
+With the registration, `ReFitClothFit` (`clothFit`) fits mesh refits as one elastic surface, in place of the displacement,
+clearance, coverage and drape passes below (those remain for clothing given shapes alone, and with `clothFit` or
+`registerBodies` off):
 
 - **Motion.** Each welded group takes the registered motion of the source skin around it: skin turned towards it, of a
   compatible region, within its distance to the skin plus 2.5 spreads (a spread is 1.5 cm or 0.3 of that distance,
   whichever is larger; 15 cm at most), weighted down from the nearest; skin the authored fabric covers drives it, other
-  skin only where none is under it. The motion is smooth over the fabric, so nothing jumps between body parts, and
-  distance falloff scales it as before. Pieces smaller than 3 cm (a chain's links, a button) move rigidly: the turn and
-  move closest to their groups' motions (`RigidFit`, Horn's unit quaternions), the turn at most 30 degrees (motions far
-  from rigid, a link half in the skin pushed out at one end, would flip it over). A link lying across the neck and the
-  chest would otherwise tear; turning, it lies on the skin instead of sliding through it.
+  skin only where none is under it. Pieces smaller than 3 cm (a chain's links, a button) move rigidly: the turn and
+  move closest to their groups' motions (`RigidFit`, Horn's unit quaternions), the turn at most 30 degrees.
+- **The elastic clothing** (`ReFitElasticCloth`). The fit is the displacement of least energy: bending (squared cotangent
+  Laplacian of the displacement, over about 3 cm) and stretching, each group's wish for its motion, ties, contacts. Only
+  the displacement is smoothed, so authored wrinkles stay, and a contact lifts the fabric around it without a crease or a
+  spike. A wish counts less the farther the fabric is from the skin, the less alike the motions of the skin around it
+  (an armpit), the more it differs from its neighbours' wishes, and the farther its skin was laid from the target: there
+  the fabric follows the fabric around it. Separate pieces and linings within 1.2 cm of other fabric are tied to it
+  (buttons, belts). Conjugate gradients with a 3x3 block per group, Burst, one thread, strict floating point: the same
+  bits every time.
 - **Coverage.** A target vertex is covered where its counterpart on the source (the registered source within 1.2 cm,
   facing the same way; for main skin farther away, the registered source met along its normal, 30 cm inward or 5 cm
   outward) was under the authored fabric: fabric turned the same way met straight out of the skin, or along two of four
-  rays tilted 26 degrees (folds the fabric bridges). Skin past a hem is never covered, however close, and target skin
-  without a counterpart (fluff the source lacks) never moves the fabric; how much of it shows is reported. When more
-  than 2 % of the target's main skin under the clothing (the head left out: a muzzle near a collar is not under it) has
-  no counterpart or lies over 2 cm from the registered source (a sculpted edit far beyond the base), the cloth fit gives
-  way to the passes below.
-- **Drape.** 48 passes push fabric points out of covered skin under them to their authored room (0.6 to 3 mm) and push
-  fabric triangles out over covered skin coming through them. What already came through the fabric as authored stays
-  allowed (coarse fabric sagging into a curved body, straps pressing into it): the drape corrects only what the move
-  adds. Pushes move at most 6 mm a pass (1.5 mm in the last eight) and 12 cm in all; they spread over the fabric (two
-  Laplacian passes of the correction each pass, lighter in the last eight), and a push lifts the fabric around it at
-  most 0.4 less per metre away, so a bump tents the fabric as a cone instead of lifting a whole panel. Pieces smaller
-  than 3 cm move as one rigid piece. Fabric looks for covered skin in a hierarchy of the covered triangles only, not
-  past the rest of the body.
-- **Shapes.** Body shapes are draped the same way from the fitted clothing: its groups take the shape motion of the
-  target skin under them, then the drape runs over the shaped body with the coverage of the fitted clothing. A shape
-  corrects only what it adds: clipping the fit left is measured once and allowed, since shapes are summed when several
-  are on and each would otherwise apply the same correction again.
+  rays tilted 26 degrees (folds the fabric bridges). Skin past a hem is never covered, nor skin inside the body (the first
+  surface met straight and tilted out of it is met from behind: the closed end of a neck, parts shrunk away), nor fluff the
+  source lacks. A part of the target's body at least 5 cm thick that the source lacks (a larger chest), or whose
+  counterpart was only met along its normal (hips twice the source's), is: the fabric is first moved out of it along the
+  fabric's own way out, up to 30 cm, and may slide by half of that more.
+- **Contacts.** Points of the fabric (groups and triangle centres) are held over the covered skin (clothing made for the body:
+  over all its matched skin, as thin links and hems cover none of what they rest on), and covered skin under
+  the fabric that covered it, by the room they had as made over any skin in the open (0.6 to 3 mm; less, or negative, where
+  the clothing was made closer: a strap pressing in keeps what it had). They only push. Up to 14 rounds find the contacts
+  where the fabric lies and solve three times with those wanting, stiffening over the first eight; they stop once 0.2 % of
+  the points want more than 1 mm (one to three rounds for clothing made for the body). Skin held in one round stays watched
+  in the next, and where skin presses on skin (thighs, buttocks) and not all can be met, the round lacking the least is kept. A contact is only with its own skin and fabric: within
+  3 cm (and the slide) of the skin it was made over, of the same limb or the torso, and asking for no more than the motion
+  of its skin, what it lacked as made and 4 mm. More is another limb, a mane, another layer.
+- **Clothing made for another body** and resized onto the source (told apart as below), or moved by the pose snapping (3 cm
+  on average), is fitted twice: around the source first, with 2 mm of room everywhere, then from there onto the target as
+  if made for it. Around the source nothing under the skin was meant: each point goes out along the fabric's own way out
+  (its smoothed normal) to the skin met there within 6.5 cm (a hand's thickness more is another limb's), not to the
+  nearest skin, which past the middle of an arm is the far side's; skin through the fabric counts as covered farther
+  than 1 cm from a hem. Fabric over no skin known follows the fabric around it. On the target it keeps more room over the
+  legs, which bend the most: what it has over the loosest quarter of them, 2 to 10 mm (trousers do, stockings do not).
+- **Shapes.** Body shapes are solved the same way from the fitted clothing, with the same system: its groups take the shape
+  motion of the target skin under them, and the contacts hold the room of the fit over the shaped body. What the fit left
+  is kept, not corrected again by every shape.
 
 **Shapes the target shows.** Clothing fitted from another body is fitted on the target with the followed shapes it
 shows (an MCB custom base's muscles, at 100 by default), so what shows by default is the fit itself, not a fit at zero
-plus each shape's drape (one drape of 48 passes, often stopped with fabric still under the muscles). A shape counts as
+plus each shape's drape (each shape corrects only what it adds). A shape counts as
 shown from 10 % of its frame (`ReFitWornShapes.Shown`, as Unity applies it at the body's weight); below that, for shapes
 of several frames (each frame is draped on its own), shapes the clothing sets while worn and clothing on its own body (its
 source is the target, without the shapes), the shape is fitted at zero as before (clothing given shapes alone: below).
@@ -171,10 +181,8 @@ with all shapes on (see VALIDATION.md).
 With the different-base coverage asked for, clothing made for another body than the source (resized onto it by My Avatar
 or by hand) is told apart from clothing made for it: more than 10 % of the clothing within 10 cm of the source skin lay
 over 5 mm under it as authored (next to none for clothing made for that body, from 14 % to 66 % for the Rexouium
-FishingOutfit on the Masculine Canine or the Novabeast). The cloth fit keeps what came through the fabric as authored,
-and nothing there was meant to, so the different-base passes below (the coverage repair and `ReFitDrape`) cover the
-target after it and the inner layers have the last word, as for clothing placed on the target itself. Shapes draped by
-the cloth fit stay over the garments worn under it too. Clothing made for the source keeps the cloth fit alone. A caller
+FishingOutfit on the Masculine Canine or the Novabeast): it goes around the source before the fit. The garments worn under
+it have the last word (`CoverLayers`), also in its shapes. A caller
 that knows the clothing was resized from another body says so (`ReFitSettings.madeForAnotherBody`: My Avatar, through
 Orbiters Toolkit's `RefitJob.MadeForAnotherBody`, for clothing resized onto the avatar and not made for its original
 base), and the share is not asked: the FashionSuit's trousers, made for the Vulper, lay under the Masculine Canine only

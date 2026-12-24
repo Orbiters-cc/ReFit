@@ -187,7 +187,7 @@ namespace Orbiters.ReFit.Editor.Tests
         }
 
         // A closed UV sphere, its poles and seam shared, its faces turned outwards.
-        private static (Vector3[] vertices, int[] triangles) Sphere(Vector3 center, float radius, int rings, int segments)
+        internal static (Vector3[] vertices, int[] triangles) Sphere(Vector3 center, float radius, int rings, int segments)
         {
             var vertices = new List<Vector3> { center + Vector3.up * radius };
             for (int r = 1; r < rings; r++)

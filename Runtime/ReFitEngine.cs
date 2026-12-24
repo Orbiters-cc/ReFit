@@ -326,8 +326,6 @@ namespace Orbiters.ReFit
             public Matrix4x4[] sourceBoneRetarget;
             /// <summary>The clothing fitted like cloth (see <see cref="ReFitSettings.clothFit"/>), or null.</summary>
             public ReFitClothFit clothFit;
-            /// <summary>The target counterparts met along the source's normal, kept for a fit that cannot use the registration.</summary>
-            public SurfaceBinding[] chainedAlongNormal;
             // Each group's matching point on the target body for its source match (the same anatomical point), for debugging.
             public SurfaceBinding[] chainedTargetBindings;
             public List<ShapeTask> shapes = new List<ShapeTask>();
@@ -1281,8 +1279,15 @@ namespace Orbiters.ReFit
             if (state.wantMesh)
             {
                 // Two bodies: the source laid onto the target gives each source point its counterpart. Two copies of one body
-                // are one body: matched as the same body is, without laying one onto the other.
-                if (settings.registerBodies && state.sourceBody != targetBasis && !SameSurface(state.sourceBody, targetBasis))
+                // are one body: each point is its own, and on it clothing is only fitted anew to cover it or
+                // over the shapes it shows, closed tubes alone never.
+                bool same = state.sourceBody == laidOnto || SameSurface(state.sourceBody, laidOnto);
+                if (settings.registerBodies && same)
+                {
+                    if (settings.coverDifferentBaseBody && settings.enableClearanceCorrection && Array.IndexOf(state.tubes.groups, false) >= 0 || shownMotion != null)
+                        state.registration = laid = ReFitBodyRegistration.OntoItself(state.sourceBody);
+                }
+                else if (settings.registerBodies)
                 {
                     SetBackgroundProgress(state, 0.2f, "Laying the bodies onto each other");
                     // Onto the bodies alike, then carried by the shown shapes with the skin it lies on: laid onto large muscles,
@@ -1308,76 +1313,23 @@ namespace Orbiters.ReFit
                         state.targetTriCrossMasks, state.cancellationToken, t => state.backgroundProgress = 0.2f + 0.1f * t, start);
                     state.Report.Info("body-registration", $"The source body lies on the target within {state.registration.medianGap * 1000f:0.0} mm " +
                         $"(95 % within {state.registration.p95Gap * 1000f:0.0} mm)" + (shownMotion != null ? ", the followed shapes it shows left out, then carried by them." : "."));
-                    if (shownMotion != null) state.registration = state.registration.Carried(laidOnto, laidIndex, shownMotion, targetBasis);
                     state.Report.Info("registration-timing", state.registration.timing);
                 }
+                if (laid != null && shownMotion != null) state.registration = laid.Carried(laidOnto, laidIndex, shownMotion, targetBasis);
                 SetBackgroundProgress(state, 0.3f, "Projecting onto the target body");
                 targetBindings = new SurfaceBinding[groupCount];
                 var localBindings = bindings;
                 var localTarget = targetBindings;
                 var registration = state.registration;
                 var chained = Chained(state, bindings, firstSnap, targetBasis, bvhTarget);
-                var disagrees = new bool[groupCount];
-                // How far the laid source is from the target skin under each clothing point near the skin (-1: not measured).
-                var reach = new float[groupCount];
                 Parallel.For(0, groupCount, g =>
                 {
-                    reach[g] = -1f;
                     if (!localBindings[g].valid) { localTarget[g].valid = false; return; }
                     var region = state.assetGroupRegions != null ? state.assetGroupRegions[g] : BodyRegion.Unknown;
                     localTarget[g] = chained[g];
-                    if (registration == null) return;
-                    bool near = localBindings[g].distance <= ClothingNearSkin;
-                    if (RegisteredPoint(registration, localBindings[g], targetBasis, bvhTarget, state.targetTriRegions, region, out var registered))
-                    {
+                    if (registration != null && RegisteredPoint(registration, localBindings[g], targetBasis, bvhTarget, state.targetTriRegions, region, out var registered))
                         localTarget[g] = registered;
-                        disagrees[g] = chained[g].valid && near && (chained[g].point - registered.point).magnitude > RegistrationDisagreement;
-                    }
-                    // Laid farther than RegisteredReach from any target skin, the source cannot agree with the skin met along the
-                    // normal (that skin is on the target): the registration does not reach there.
-                    else disagrees[g] = chained[g].valid && near;
-                    if (near)
-                    {
-                        // Every point near the skin is measured, reached or not, up to the limit.
-                        var laid = registration.Point(localBindings[g].triangle, localBindings[g].bary);
-                        var onTarget = bvhTarget.ClosestPoint(laid, RegistrationReachLimit);
-                        reach[g] = onTarget.Found ? onTarget.Distance : RegistrationReachLimit;
-                    }
                 });
-                if (registration != null)
-                {
-                    // Where the clothing lies, the laid source must reach the target skin, or agree with the skin met along the
-                    // source's normal: bodies too different there (hips twice the base's, a large sculpted edit), where the
-                    // registration cannot reach, are fitted by the passes made for them. Laid within RegistrationReach, it is
-                    // trusted over the normal, which meets fluff, feathers or another layer of a body sculpted in sheets.
-                    int near = 0, apart = 0;
-                    var reaches = new List<float>();
-                    for (int g = 0; g < groupCount; g++)
-                    {
-                        if (!localBindings[g].valid || localBindings[g].distance > ClothingNearSkin) continue;
-                        near++;
-                        if (disagrees[g]) apart++;
-                        if (reach[g] >= 0f) reaches.Add(reach[g]);
-                    }
-                    float share = near > 0 ? (float)apart / near : 0f;
-                    reaches.Sort();
-                    float reached = reaches.Count > 0 ? reaches[Mathf.Min(reaches.Count - 1, (int)(reaches.Count * .9f))] : float.MaxValue;
-                    if (share > settings.registrationDisagreementLimit && reached > RegistrationReach && !settings.elasticFit)
-                    {
-                        state.Report.Info("body-registration-unused", $"The bodies differ too much under the clothing to lay one onto the other " +
-                            $"({share * 100f:0} % of it lies {RegistrationDisagreement * 100f:0} cm or more from where the skin along the normal is, " +
-                            $"and the laid source is {reached * 1000f:0} mm from the target there for 10 % of it): fitted by the different-base passes.");
-                        state.registration = null;
-                        Array.Copy(chained, targetBindings, groupCount);
-                    }
-                    else
-                    {
-                        state.Report.Info("body-registration-used", $"{share * 100f:0.0} % of the clothing lies {RegistrationDisagreement * 100f:0} cm or more " +
-                                                                  $"from where the skin along the normal is; the laid source is within {reached * 1000f:0.0} mm " +
-                                                                  "of the target under 90 % of it.");
-                        state.chainedAlongNormal = chained;
-                    }
-                }
             }
             state.chainedTargetBindings = targetBindings;
 
@@ -1434,49 +1386,15 @@ namespace Orbiters.ReFit
         private static FitResult FitPrimary(State state, Correspondence c)
         {
             var settings = state.settings;
-            Vector3[] clothFitted = state.wantMesh && state.registration != null && settings.clothFit ? TryClothFit(state, c) : null;
-            var fit = state.clothFit != null ? FitAsCloth(state, c, clothFitted)
+            var fit = state.wantMesh && state.registration != null && settings.clothFit ? FitAsCloth(state, c)
                 : state.wantMesh ? FitAcrossBases(state, c)
                 : FitShapesOnly(state, c);
             FinishFit(state, c, fit);
             return fit;
         }
 
-        // The cloth fit's motion of each group, or null (and the different-base passes take over) where it cannot fit.
-        private static Vector3[] TryClothFit(State state, Correspondence c)
-        {
-            var settings = state.settings;
-            var asset = state.asset;
-            var targetBasis = state.targetBasis;
-            var bvhTarget = state.targetBvh;
-            int groupCount = asset.GroupCount;
-            var bindings = c.bindings;
-            var targetBindings = c.targetBindings;
-            var firstSnap = c.firstSnap;
-            var falloff = c.falloff;
-            Vector3[] primaryGroupDeltas;
-            SetBackgroundProgress(state, 0.4f, "Draping the clothing over the body");
-            state.clothFit = new ReFitClothFit(asset, bindings, firstSnap, state.assetGroupRegions, state.cancellationToken)
-            {
-                useElastic = settings.elasticFit, targetMasks = state.targetTriCrossMasks,
-                resized = state.assetReposed || settings.coverDifferentBaseBody && settings.enableClearanceCorrection &&
-                          (settings.madeForAnotherBody || AuthoredUnder(asset, bindings, firstSnap) > MadeForAnotherShare),
-            };
-            primaryGroupDeltas = state.clothFit.Fit(firstSnap, state.sourceTriRegionMasks, state.registration, targetBasis, bvhTarget,
-                state.targetTriRegions, falloff, state.Report, t => state.backgroundProgress = 0.4f + 0.08f * t);
-            if (primaryGroupDeltas == null)
-            {
-                // Bodies the registration could not lay onto each other: the different-base passes, from the skin met
-                // along the normal.
-                state.clothFit = null;
-                state.registration = null;
-                if (state.chainedAlongNormal != null) Array.Copy(state.chainedAlongNormal, targetBindings, groupCount);
-            }
-            return primaryGroupDeltas;
-        }
-
-        // The cloth fit's motion, covered across bases when asked, then what the frames drape from.
-        private static FitResult FitAsCloth(State state, Correspondence c, Vector3[] primaryGroupDeltas)
+        // The cloth fit, over the clothing worn under it when asked, then what the frames drape from.
+        private static FitResult FitAsCloth(State state, Correspondence c)
         {
             var settings = state.settings;
             var asset = state.asset;
@@ -1487,33 +1405,26 @@ namespace Orbiters.ReFit
             var firstSnap = c.firstSnap;
             var firstBvh = c.firstBvh;
             var transferBindings = targetBindings;
-            if (settings.coverDifferentBaseBody && settings.enableClearanceCorrection)
+            bool covers = settings.coverDifferentBaseBody && settings.enableClearanceCorrection;
+            if (covers)
             {
-                // Coverage asked for clothing made for the source keeps the cloth fit: what came through it as made (a
-                // strap pressing in, fluff through a collar) was meant to. Clothing made for another body and resized onto
-                // this one lies under much of the source skin as authored: nothing there was meant, and the cloth fit
-                // would keep all of it. The different-base passes cover the target after the cloth fit, as they cover
-                // clothing placed on the target itself.
-                var steps = new StepTimer();
-                // Resized from another body, a garment can lie under little of the source (only the calves through a pair of
-                // trousers), as little as clothing made for the source with a strap pressing in: the caller's word decides.
+                // Clothing made for the source keeps what came through it as made (a strap pressing in, fluff through a
+                // collar): it was meant to. Clothing made for another body and resized onto this one lies under much of the
+                // source skin as authored: nothing there was meant, and it goes around the source before it is fitted. It can lie
+                // under little of it (only the calves through a pair of trousers): the caller's word decides.
                 float under = AuthoredUnder(asset, bindings, firstSnap);
                 state.madeForAnother = settings.madeForAnotherBody || under > MadeForAnotherShare;
-                if (state.madeForAnother)
-                {
-                    state.Report.Info("cloth-fit-covered", (settings.madeForAnotherBody ? "Made for another body and resized onto this one: " : "") +
-                                                           $"{under * 100f:0} % of the clothing near the skin lay more than {MadeForAnotherDepth * 1000f:0} mm " +
-                                                           "under the body it is fitted from" + (settings.madeForAnotherBody ? "; " : ": made for another body, ") +
-                                                           "it is pushed out of the target after the fit.");
-                    if (!settings.elasticFit) CoverBody(state, firstSnap, firstBvh, bvhTarget, primaryGroupDeltas, steps);
-                }
-                else
-                    state.Report.Info("cloth-fit-covered", $"{under * 100f:0.0} % of the clothing near the skin lay more than {MadeForAnotherDepth * 1000f:0} mm " +
-                                                           "under the body it is fitted from: made for it, the cloth fit keeps it as made.");
-                CoverLayers(state, primaryGroupDeltas);
-                steps.Lap("layers");
-                state.Report.Info("deformation-timing", "Covering the target: " + steps);
+                state.Report.Info("cloth-fit-covered", $"{under * 100f:0.0} % of the clothing near the skin lay more than {MadeForAnotherDepth * 1000f:0} mm " +
+                    "under the body it is fitted from: made for " + (state.madeForAnother ? "another body, it goes around this one first." : "it, the fit keeps it as made."));
             }
+            SetBackgroundProgress(state, 0.4f, "Draping the clothing over the body");
+            state.clothFit = new ReFitClothFit(asset, bindings, firstSnap, state.assetGroupRegions, state.cancellationToken)
+            {
+                targetMasks = state.targetTriCrossMasks, legs = state.targetLegShares, resized = state.madeForAnother || state.assetReposed,
+            };
+            var primaryGroupDeltas = state.clothFit.Fit(firstSnap, state.sourceTriRegionMasks, state.registration, targetBasis, bvhTarget,
+                state.targetTriRegions, c.falloff, state.Report, t => state.backgroundProgress = 0.4f + 0.08f * t);
+            if (covers) CoverLayers(state, primaryGroupDeltas);
             state.primaryRawLocalDeltas = ToLocalDeltas(state, Declip(state, primaryGroupDeltas, bindings, firstSnap, firstBvh, bvhTarget), true);
             state.primaryLocalDeltas = state.primaryRawLocalDeltas;
             if (settings.recalculateNormalDeltas)
@@ -2012,9 +1923,6 @@ namespace Orbiters.ReFit
             bool Moves(Vector3 d) => d.x != 0f || d.y != 0f || d.z != 0f;
         }
 
-        // Clothing points close to the source skin (within ClothingNearSkin) whose laid counterpart lies farther than
-        // RegistrationDisagreement from the skin met along the source's normal; above registrationDisagreementLimit of them the
-        // registration is not used.
         // Where the time of a deformation goes, step by step (diagnostics).
         // Clothing fitted across bases covers the target: pushed out of its body where it lies under it, then draped over the
         // skin still showing through. The garments worn under it come after (CoverLayers): the drape knows only the body.
@@ -2109,7 +2017,7 @@ namespace Orbiters.ReFit
             return near > 0 ? (float)under / near : 0f;
         }
 
-        private sealed class StepTimer
+        internal sealed class StepTimer
         {
             private readonly System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
             private readonly List<string> laps = new List<string>();
@@ -2123,9 +2031,7 @@ namespace Orbiters.ReFit
             public override string ToString() => string.Join(", ", laps);
         }
 
-        private const float ClothingNearSkin = 0.1f, RegistrationDisagreement = 0.03f;
-        // The laid source within this of the target skin under 90 % of the clothing reaches it there (measured up to the limit).
-        private const float RegistrationReach = 0.01f, RegistrationReachLimit = 0.2f;
+        private const float ClothingNearSkin = 0.1f;
 
         // The skeletons' carry is used when it brings the source this much closer to the target on average.
         private const float RetargetGain = 0.002f;

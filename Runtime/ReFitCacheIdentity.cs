@@ -21,9 +21,10 @@ namespace Orbiters.ReFit
         /// triangle index, neighbours and solver ranges in a fixed order; a shape frame moving no skin within reach of the
         /// clothing leaves it as fitted; the registration's solves opened by a coarse correction; 18: the target's face normals in
         /// the registration's key, frames reaching the clothing by their moved triangles, coarse nodes split by connectivity;
-        /// 19: every hierarchy query is the Toolkit's (one triangle routine, filters run by Burst)).
+        /// 19: every hierarchy query is the Toolkit's (one triangle routine, filters run by Burst); 20: the cloth fit solved as one
+        /// elastic surface with contacts, resized clothing around its own body first, clothing covering its own body fitted the same way).
         /// </summary>
-        public const int Revision = 19;
+        public const int Revision = 20;
 
         public static string Renderer(SkinnedMeshRenderer renderer, bool includeShapes)
         {

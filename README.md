@@ -8,6 +8,8 @@
   a shirt here and there are covered.
 - **Layers and body shapes.** A jacket gives way over the shirt under it as cloth does, without wings at the armholes or torn
   straps, and a body shape no longer pushes a narrow muscle through the fabric.
+- **Shoulders are lit as they lie.** Clothing brought to wider shoulders kept its old normals, which looked like dark holes
+  between the hood and the sleeve of a hoodie.
 - **The report says what is left**: how far skin still shows through the finished fit, and through each shape
   (`cloth-fit-limited`, in place of `drape-limited`).
 - **The settings of the passes it replaces are gone**: Fit (Loose, Balanced, Snug) and its tightness, Clearance, Fix clipping,

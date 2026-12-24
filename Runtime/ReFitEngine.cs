@@ -522,6 +522,11 @@ namespace Orbiters.ReFit
 
                 state.asset = MeshSnapshot.Capture(stage.assetRenderer, true, assetShapeOverrides, report);
                 state.assetReposed = stage.assetReposed;
+                if (stage.skinnedAssetNormals != null)
+                {
+                    var toWorld = state.asset.rendererLocalToWorld.inverse.transpose;
+                    state.asset.worldNormals = Array.ConvertAll(stage.skinnedAssetNormals, normal => toWorld.MultiplyVector(normal).normalized);
+                }
                 if (state.targetSpaceBaseLocalDeltas != null)
                     state.targetSpaceBaseGroupDeltas = ToRendererWorldGroupDeltas(
                         state.asset,

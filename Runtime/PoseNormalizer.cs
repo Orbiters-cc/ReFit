@@ -50,6 +50,9 @@ namespace Orbiters.ReFit
         /// <summary>True when the asset's joints lay elsewhere than the source's and taking the source's pose moved it by more than
         /// <see cref="PoseNormalizer.ReposedBy"/>: it was not made in place over the source body, whose limbs may come through it.</summary>
         internal bool assetReposed;
+        /// <summary>The clothing's normals as skinning alone poses them (renderer space), or null when its pose was not baked: what
+        /// finds the skin under it. Turned with the surface, as its mesh has them, the lapels beside a neck took the neck for theirs.</summary>
+        internal Vector3[] skinnedAssetNormals;
         /// <summary>True when source and target are the same avatar (Blendshape mode without a distinct source).</summary>
         public bool sourceIsTarget;
         /// <summary>Name-based map of staged asset bones to staged source bones (standalone assets only; values may be null).</summary>
@@ -111,7 +114,7 @@ namespace Orbiters.ReFit
                 stage.wornBodyShapes = request.wornBodyShapes;
                 PoseAsset(stage, report);
                 if (!stage.assetOnSourceAvatar && stage.assetRenderer != null &&
-                    BakeCurrentSkinPoseAsDefault(stage.assetRenderer, report))
+                    BakeCurrentSkinPoseAsDefault(stage.assetRenderer, out stage.skinnedAssetNormals, report))
                     stage.ownedAssetMesh = stage.assetRenderer.sharedMesh;
                 if (request.settings.coverDifferentBaseBody && !request.settings.replaceArmature && request.mode != ReFitMode.Blendshape)
                     SeparateLegsForCoverage(stage, report);
@@ -381,8 +384,13 @@ namespace Orbiters.ReFit
         /// This is used for scene-authored accessory poses, e.g. a T-pose hoodie whose arm bones were rotated
         /// in the scene to match an A-pose avatar before running ReFit.
         /// </summary>
-        public static bool BakeCurrentSkinPoseAsDefault(SkinnedMeshRenderer renderer, ReFitReport report = null)
+        public static bool BakeCurrentSkinPoseAsDefault(SkinnedMeshRenderer renderer, ReFitReport report = null) =>
+            BakeCurrentSkinPoseAsDefault(renderer, out _, report);
+
+        /// <param name="skinnedNormals">The normals the bones alone give, or null without authored ones: see <see cref="SurfaceTurns"/>.</param>
+        internal static bool BakeCurrentSkinPoseAsDefault(SkinnedMeshRenderer renderer, out Vector3[] skinnedNormals, ReFitReport report)
         {
+            skinnedNormals = null;
             if (renderer == null || renderer.sharedMesh == null)
             {
                 return false;
@@ -430,9 +438,13 @@ namespace Orbiters.ReFit
             var sourceNormals = sourceMesh.normals;
             if (sourceNormals != null && sourceNormals.Length == vertexCount)
             {
+                skinnedNormals = new Vector3[vertexCount];
                 var bakedNormals = new Vector3[vertexCount];
                 for (int i = 0; i < vertexCount; i++)
-                    bakedNormals[i] = turns[i] * SkinDirection(sourceNormals[i], weights[i], normalLocalToRendererLocal, true);
+                {
+                    skinnedNormals[i] = SkinDirection(sourceNormals[i], weights[i], normalLocalToRendererLocal, true);
+                    bakedNormals[i] = turns[i] * skinnedNormals[i];
+                }
                 bakedMesh.normals = bakedNormals;
             }
             else

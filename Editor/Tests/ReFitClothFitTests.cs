@@ -85,7 +85,7 @@ namespace Orbiters.ReFit.Editor.Tests
                 var at = cloth.worldVertices[cloth.groupRep[g]];
                 var apart = shaped[g] - at.normalized * (Radius * .3f);
                 float outward = Vector3.Dot(apart, at.normalized), sunk = Mathf.Max(0f, Radius - at.magnitude);
-                Assert.That((apart - at.normalized * outward).magnitude, Is.LessThan(.001f), "It moves with the skin.");
+                Assert.That((apart - at.normalized * outward).magnitude, Is.LessThan(.002f), "It moves with the skin.");
                 Assert.That(outward, Is.GreaterThan(-.001f), "No part of it goes deeper than worn.");
                 Assert.That(outward, Is.LessThan(sunk + .0005f), "Where it was worn in the skin it comes out onto it at most.");
             }

@@ -12,7 +12,8 @@ namespace Orbiters.ReFit
     /// joint three things still bare it, and they only show with the wearer bent, so it is bent (<see cref="Bend"/>) and looked at:
     /// <list type="bullet">
     /// <item>Fabric that spans the hollow of a joint turns in with the limb before the skin deep in the hollow does. No weights
-    /// change that: where such skin shows, the fabric is drawn into the hollow at rest, but for hems, which keep their line.</item>
+    /// change that: where such skin shows, the fabric is drawn into the hollow at rest, but for hems, which keep their line;
+    /// what is still under the skin then, bent, comes out again by as much as that.</item>
     /// <item>Limbs that pass through each other at rest (thick thighs) hide fabric lying inside their skin until they part: there
     /// it is raised out of the skin of its own limb, into the other.</item>
     /// <item>Fabric lying close comes a millimetre or two through skin that rounds more as it bends (a seat over raised thighs):
@@ -40,12 +41,18 @@ namespace Orbiters.ReFit
         private const float Apart = .004f;
         // Drawn in, fabric goes down to this off the skin, raised, this far over it, and never more than MostRaise in all.
         private const float Close = .008f, DrawnTo = .004f, SmallArea = 3e-5f, RaisedTo = .001f, MostRaise = .006f;
+        // Fabric drawn in that is still under the skin bent goes out by what shows and this.
+        private const float DrawnOver = .003f;
         // Limbs of a wearer pass through each other at rest by up to this.
         private const float Overlap = .04f, HemWide = .05f;
+        // Fabric nearer to its end than this is not drawn in: nothing past it holds it there (shorts that end above the knee).
+        private const float LooseEnd = .12f;
+        // Faces of a turned-over hem and of the fabric a point further look apart by at least this (dot product).
+        private const float TurnedOver = -.8f;
         // No hollow the fabric is drawn into is deeper.
         private const float Deep = .04f, Swing = 1.3f, Wall = .1f, Parts = .02f;
         // Rounds of looking and moving; how strongly the skin asks, per area of it, and by how much more each time it asks again.
-        private const int Rounds = 2, Iterations = 200;
+        private const int Rounds = 3, Iterations = 200;
         private const double Tolerance = 1e-3;
         private const float Strength = 700f, Insist = 16f;
 
@@ -55,7 +62,7 @@ namespace Orbiters.ReFit
         private readonly MeshSnapshot body;
         private readonly MeshBvh index;
         private readonly int[] limbs;
-        private readonly bool[] alone, edge;
+        private readonly bool[] alone;
         private readonly CancellationToken cancellation;
         private readonly Posed[] poses;
 
@@ -72,24 +79,24 @@ namespace Orbiters.ReFit
         public BendingCover(Func<Predicate<ReFitElasticCloth.Tie>, ReFitElasticCloth> fabricTied, int[] triangles, List<int>[] adjacency, MeshSnapshot body, MeshBvh index, int[] limbs, bool[] alone, IReadOnlyList<Bend> bends, CancellationToken cancellation)
         {
             this.fabricTied = fabricTied; this.triangles = triangles; this.adjacency = adjacency; this.body = body; this.index = index; this.limbs = limbs; this.alone = alone; this.cancellation = cancellation;
-            edge = Edge(triangles, adjacency.Length);
             poses = new Posed[bends.Count];
             for (int k = 0; k < poses.Length; k++) poses[k] = new Posed { bend = bends[k] };
         }
 
         /// <summary>
         /// Moves the fabric (<paramref name="positions"/>) at rest so that the skin under it stays covered in the poses.
-        /// <paramref name="weights"/>: of the fabric as it lies before. Returns how many points moved;
+        /// <paramref name="weigh"/>: the weights of the fabric lying so. Returns how many points moved;
         /// <paramref name="bare"/> and <paramref name="left"/>: the triangles of the skin found bare first and last.
-        /// <paramref name="weighed"/>: where the fabric is to take its weights from: drawn in, from the skin it now lies on; raised, from
+        /// <paramref name="weighed"/>: where the fabric took its last weights from: drawn in, from the skin it then lay on; raised, from
         /// where it lay, or fabric raised out of its own limb would take those of the limb it is raised into.
         /// </summary>
-        public int Cover(Vector3[] positions, BoneWeight[] weights, out Vector3[] weighed, out int bare, out int left)
+        public int Cover(Vector3[] positions, Func<Vector3[], BoneWeight[]> weigh, out Vector3[] weighed, out int bare, out int left)
         {
             bare = left = 0;
             int groups = positions.Length;
             var made = (Vector3[])positions.Clone();
             var from = weighed = (Vector3[])positions.Clone();
+            var weights = weigh(made);
             var fabric = MeshSnapshot.BuildIndex(made, triangles);
             // The triangles of the skin under the fabric; only those are looked at.
             var rooms = Rooms(fabric, out var covers);
@@ -99,24 +106,28 @@ namespace Orbiters.ReFit
             var cover = new int[worn.Count];
             for (int k = 0; k < room.Length; k++) { room[k] = rooms[worn[k]]; cover[k] = covers[worn[k]]; }
             if (room.Length == 0) return 0;
-            var sunk = new bool[room.Length];
-            var hem = Hem(made);
+            bool[] sunk = new bool[room.Length], drawnIn = new bool[room.Length];
+            // How far the fabric is from its open edges, and from where it ends in any way.
+            var ends = new Lazy<(float[] hem, float[] end)>(() => Ends(made));
             float[] madeRoom = null;
             ReFitElasticCloth elastic = null;
-            // What each of them asks of the fabric, kept from round to round: together they move it as one cloth.
-            var asked = new ReFitElasticCloth.Contact[room.Length];
+            // What each of them asks of the fabric, kept from round to round: together they move it as one cloth. First to
+            // be drawn in, then to be raised: once drawn in, other fabric than that may lie under the skin.
+            var asked = new ReFitElasticCloth.Contact[room.Length * 2];
             var move = new double[groups * 3];
             for (int round = 0; round < Rounds; round++)
             {
                 cancellation.ThrowIfCancellationRequested();
                 if (round > 0) fabric = Bent(fabric, (Vector3[])positions.Clone());
+                // Weighed once more where it was moved to, and then no more: what is looked at from here on is how it will bend.
+                if (round == 1) weights = weigh(from);
                 // The worst of each triangle in all the poses; drawing in goes first.
                 var worst = new Bare[room.Length];
                 foreach (var pose in poses)
                 {
                     // Where nothing showed at first nothing will.
                     if (!pose.bares) continue;
-                    var shows = Shows(pose, positions, fabric, weights, worn, room, cover, sunk, hem);
+                    var shows = Shows(pose, positions, fabric, weights, worn, room, cover, sunk, drawnIn, ends);
                     if (round == 0) pose.bares = false;
                     for (int k = 0; k < shows.Length; k++) pose.bares |= shows[k].fabric.Found;
                     for (int k = 0; k < shows.Length; k++)
@@ -132,10 +143,13 @@ namespace Orbiters.ReFit
                     var bary = spot.fabric.Bary;
                     // Asked from where the fit left the fabric.
                     var gone = (positions[a] - made[a]) * bary.x + (positions[b] - made[b]) * bary.y + (positions[c] - made[c]) * bary.z;
-                    asked[k] = new ReFitElasticCloth.Contact
+                    var to = gone + spot.way * spot.by;
+                    var way = spot.drawn ? to.normalized : spot.way;
+                    int slot = spot.drawn ? k : room.Length + k;
+                    asked[slot] = new ReFitElasticCloth.Contact
                     {
-                        a = a, b = b, c = c, bary = bary, normal = spot.way, amount = Mathf.Min(Vector3.Dot(gone, spot.way) + spot.by, spot.most),
-                        weight = asked[k].weight > 0f ? asked[k].weight * Insist : Strength * Mathf.Max(Area(worn[k]), SmallArea),
+                        a = a, b = b, c = c, bary = bary, normal = way, amount = Mathf.Min(Vector3.Dot(to, way), spot.most),
+                        weight = asked[slot].weight > 0f ? asked[slot].weight * Insist : Strength * Mathf.Max(Area(worn[k]), SmallArea),
                     };
                 }
                 left = found;
@@ -163,7 +177,6 @@ namespace Orbiters.ReFit
                 {
                     var by = new Vector3((float)move[3 * g], (float)move[3 * g + 1], (float)move[3 * g + 2]);
                     positions[g] = made[g] + Vector3.ClampMagnitude(by, limit[g] > 0f ? limit[g] : furthest);
-                    from[g] = made[g];
                     if (madeRoom[g] <= 0f || (positions[g] - made[g]).sqrMagnitude < 1e-10f) return;
                     var skin = index.ClosestPoint(positions[g], Worn);
                     if (!skin.Found) return;
@@ -171,7 +184,7 @@ namespace Orbiters.ReFit
                     // What lay over the skin stays over it, pushed back no further than it came.
                     float least = Mathf.Min(DrawnTo, madeRoom[g]), over = Vector3.Dot(positions[g] - skin.Position, n);
                     if (over < least) positions[g] += n * Mathf.Min(least - over, by.magnitude);
-                    from[g] = Vector3.Lerp(made[g], positions[g], (madeRoom[g] - over) / DrawnTo);
+                    if (round == 0) from[g] = Vector3.Lerp(made[g], positions[g], (madeRoom[g] - over) / DrawnTo);
                 });
             }
             int moved = 0;
@@ -193,40 +206,57 @@ namespace Orbiters.ReFit
             }
         }
 
-        // The points on an open edge.
-        private static bool[] Edge(int[] triangles, int groups)
+        // Per point, how far along the fabric its open edges are (a hem or waistband keeps its line), and where it ends: those, or
+        // where it turns over (a hem modelled as a fold).
+        private (float[] hem, float[] end) Ends(Vector3[] at)
         {
             var uses = new Dictionary<(int, int), int>();
-            for (int i = 0; i < triangles.Length; i++)
+            var faces = new List<Vector3>[at.Length];
+            for (int t = 0; t < triangles.Length; t += 3)
             {
-                int a = triangles[i], b = triangles[i % 3 == 2 ? i - 2 : i + 1];
-                var side = a < b ? (a, b) : (b, a);
-                uses[side] = uses.TryGetValue(side, out int n) ? n + 1 : 1;
+                var normal = MeshSnapshot.Unit(Vector3.Cross(at[triangles[t + 1]] - at[triangles[t]], at[triangles[t + 2]] - at[triangles[t]]));
+                for (int k = 0; k < 3; k++)
+                {
+                    int a = triangles[t + k], b = triangles[t + (k + 1) % 3];
+                    var side = a < b ? (a, b) : (b, a);
+                    uses[side] = uses.TryGetValue(side, out int n) ? n + 1 : 1;
+                    (faces[a] = faces[a] ?? new List<Vector3>()).Add(normal);
+                }
             }
-            var edge = new bool[groups];
-            foreach (var side in uses) if (side.Value == 1) edge[side.Key.Item1] = edge[side.Key.Item2] = true;
-            return edge;
+            var ends = new bool[at.Length];
+            foreach (var side in uses) if (side.Value == 1) ends[side.Key.Item1] = ends[side.Key.Item2] = true;
+            var hem = Far(at, ends, HemWide);
+            for (int g = 0; g < ends.Length; g++)
+            {
+                if (ends[g] || faces[g] == null) continue;
+                foreach (int n in adjacency[g]) if (faces[n] != null && Turned(faces[g], faces[n])) { ends[g] = true; break; }
+            }
+            return (hem, Far(at, ends, LooseEnd));
+
+            bool Turned(List<Vector3> some, List<Vector3> others)
+            {
+                foreach (var a in some) foreach (var b in others) if (Vector3.Dot(a, b) < TurnedOver) return true;
+                return false;
+            }
         }
 
-        // The fabric within HemWide of an open edge, along it: a hem or waistband keeps its line, nothing is drawn in or raised far there.
-        private bool[] Hem(Vector3[] at)
+        // How far each point is from the nearest of some, along the fabric, up to most (else as far as can be).
+        private float[] Far(Vector3[] at, bool[] some, float most)
         {
             var from = new float[at.Length];
             var next = new Queue<int>();
-            for (int g = 0; g < from.Length; g++) if (edge[g]) next.Enqueue(g); else from[g] = float.MaxValue;
+            for (int g = 0; g < from.Length; g++) if (some[g]) next.Enqueue(g); else from[g] = float.MaxValue;
             while (next.Count > 0)
             {
                 int g = next.Dequeue();
                 foreach (int n in adjacency[g])
                 {
                     float way = from[g] + (at[n] - at[g]).magnitude;
-                    if (way >= from[n] || way > HemWide) continue;
+                    if (way >= from[n] || way > most) continue;
                     from[n] = way; next.Enqueue(n);
                 }
             }
-            var hem = new bool[from.Length];
-            for (int g = 0; g < hem.Length; g++) hem[g] = from[g] <= HemWide;
-            return hem;
+            return from;
         }
 
         // How far a point is over its skin at rest (under it: 0).
@@ -283,9 +313,10 @@ namespace Orbiters.ReFit
         }
 
         // Per worn triangle of the skin, whether it shows bare in the pose.
-        private Bare[] Shows(Posed pose, Vector3[] positions, MeshBvh fabric, BoneWeight[] weights, List<int> worn, float[] room, int[] cover, bool[] sunk, bool[] hem)
+        private Bare[] Shows(Posed pose, Vector3[] positions, MeshBvh fabric, BoneWeight[] weights, List<int> worn, float[] room, int[] cover, bool[] sunk, bool[] drawnIn, Lazy<(float[] hem, float[] end)> ends)
         {
             var result = new Bare[worn.Count];
+            float[] hem = null, end = null;
             var bent = new Vector3[positions.Length];
             Parallel.For(0, bent.Length, g => bent[g] = Moved(pose.bend.clothing, weights[g], positions[g]));
             var cloth = Bent(fabric, bent);
@@ -293,6 +324,7 @@ namespace Orbiters.ReFit
             var may = new bool[worn.Count];
             Parallel.For(0, may.Length, k => may[k] = Checks(k, false));
             if (Array.IndexOf(may, true) < 0) return result;
+            (hem, end) = ends.Value;
             if (pose.index == null)
             {
                 var skin = new Vector3[body.worldVertices.Length];
@@ -309,7 +341,7 @@ namespace Orbiters.ReFit
                 Vector3 a = Corner(t, 0), b = Corner(t, 1), c = Corner(t, 2);
                 var n = MeshSnapshot.Unit(Vector3.Cross(b - a, c - a));
                 bool draw = pose.bend.deep && alone[t] && room[k] > Close;
-                for (int point = 0; point < (draw || !Large(t) ? 1 : 4); point++)
+                for (int point = 0; point < (draw && !drawnIn[k] || !Large(t) ? 1 : 4); point++)
                 {
                     var bary = point == 0 ? Vector3.one / 3f : new Vector3(point == 1 ? .9f : .05f, point == 2 ? .9f : .05f, point == 3 ? .9f : .05f);
                     var at = a * bary.x + b * bary.y + c * bary.z;
@@ -328,21 +360,33 @@ namespace Orbiters.ReFit
                         var skin = On(body.worldVertices, t, bary);
                         var over = Over(fabric, skin, normal, t);
                         if (!over.Found) over = fabric.ClosestPoint(skin, Worn);
-                        if (over.Found && over.Distance > DrawnTo && over.Distance < Deep && Hollow(skin, normal, t))
+                        if (over.Found && (drawnIn[k] || over.Distance > DrawnTo && over.Distance < Deep && Hollow(skin, normal, t)))
                         {
+                            if (Least(end, over.Triangle) <= LooseEnd) return true;
                             var way = skin + normal * DrawnTo - over.Position;
-                            if (!AtHem(over.Triangle))
-                                result[k] = new Bare { fabric = over, way = way.normalized, by = way.magnitude, most = Deep, drawn = true };
+                            if (!drawnIn[k]) result[k] = new Bare { fabric = over, way = way.normalized, by = way.magnitude, most = Deep, drawn = true };
+                            // In the hollow, and the skin still ahead of it: out by as much as shows, the way that is out when bent.
+                            else if (under.Found) result[k] = new Bare { fabric = under, way = AtRest(under, n), by = under.Distance + DrawnOver, most = Deep };
+                            drawnIn[k] = true;
                             return true;
                         }
                     }
                     if (under.Found && under.Distance + RaisedTo > result[k].by)
-                        result[k] = new Bare { fabric = under, way = normal, by = under.Distance + RaisedTo, most = AtHem(under.Triangle) ? MostRaise : most };
+                        result[k] = new Bare { fabric = under, way = normal, by = under.Distance + RaisedTo, most = Least(hem, under.Triangle) > HemWide ? most : MostRaise };
                 }
                 return false;
             }
 
-            bool AtHem(int triangle) => hem[triangles[triangle * 3]] || hem[triangles[triangle * 3 + 1]] || hem[triangles[triangle * 3 + 2]];
+            // The way at rest that bending turns into this one, for a point of the fabric.
+            Vector3 AtRest(MeshBvh.Hit at, Vector3 way) => (Back(triangles[at.Triangle * 3], way) * at.Bary.x +
+                Back(triangles[at.Triangle * 3 + 1], way) * at.Bary.y + Back(triangles[at.Triangle * 3 + 2], way) * at.Bary.z).normalized;
+
+            Vector3 Back(int g, Vector3 way) =>
+                new Vector3(Vector3.Dot(Turned(g, Vector3.right), way), Vector3.Dot(Turned(g, Vector3.up), way), Vector3.Dot(Turned(g, Vector3.forward), way)).normalized;
+
+            Vector3 Turned(int g, Vector3 axis) => Moved(pose.bend.clothing, weights[g], axis) - Moved(pose.bend.clothing, weights[g], Vector3.zero);
+
+            float Least(float[] far, int triangle) => Mathf.Min(far[triangles[triangle * 3]], Mathf.Min(far[triangles[triangle * 3 + 1]], far[triangles[triangle * 3 + 2]]));
 
             Vector3 Corner(int t, int corner)
             {

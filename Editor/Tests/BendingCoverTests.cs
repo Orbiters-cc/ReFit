@@ -59,9 +59,9 @@ namespace Orbiters.ReFit.Editor.Tests
             return bare;
         }
 
-        // Covers the fabric over the body in the bends: the bare skin in each before and after, and how far the fabric was moved.
+        // Covers the fabric over the body in the bends: the bare skin in each before and after, and how far each of its points was moved.
         // Each vertex of both is weighted by its place and its order.
-        private static (float[] before, float[] after, float most) Cover(MeshSnapshot body, MeshSnapshot fabric, Func<Vector3, bool, BoneWeight> weigh, bool twoLegs, params (Matrix4x4[] moves, bool deep)[] bends)
+        private static (float[] before, float[] after, float[] moved) Cover(MeshSnapshot body, MeshSnapshot fabric, Func<Vector3, bool, BoneWeight> weigh, bool twoLegs, params (Matrix4x4[] moves, bool deep)[] bends)
         {
             body.boneWeights = body.worldVertices.Select((p, v) => weigh(p, v < body.worldVertices.Length / 2)).ToArray();
             var triangles = WeightTransfer.GroupTriangles(fabric);
@@ -83,9 +83,9 @@ namespace Orbiters.ReFit.Editor.Tests
             var cover = new BendingCover(Elastic, triangles, fabric.groupAdjacency, body, body.Index(), limbs, Enumerable.Repeat(true, limbs.Length).ToArray(),
                 bends.Select(b => new BendingCover.Bend { body = b.moves, clothing = b.moves, deep = b.deep }).ToList(), default);
             var positions = (Vector3[])made.Clone();
-            cover.Cover(positions, Weigh(positions), out var weighed, out _, out _);
+            cover.Cover(positions, Weigh, out var weighed, out _, out _);
             float[] Measure(Vector3[] at, Vector3[] from) => bends.Select(b => Bare(body, worn, fabric, at, Weigh(from), b.moves)).ToArray();
-            return (Measure(made, made), Measure(positions, weighed), positions.Select((p, g) => (p - made[g]).magnitude).Max());
+            return (Measure(made, made), Measure(positions, weighed), positions.Select((p, g) => (p - made[g]).magnitude).ToArray());
         }
 
         // The knee bent back by so many degrees, thigh (bone 0) above it and shin (bone 1) below.
@@ -103,23 +103,52 @@ namespace Orbiters.ReFit.Editor.Tests
             // Panels of 3.5 by 3 cm, 4 mm over fine skin that rounds as the knee bends.
             var body = Leg(0f, (_, __) => .07f, 161, 64);
             var fabric = Leg(0f, (_, __) => .074f, 21, 16, .05f, .75f);
-            var (before, after, most) = Cover(body, fabric, KneeWeights, false, (Bent(90f), true), (Bent(50f), false));
+            var (before, after, moved) = Cover(body, fabric, KneeWeights, false, (Bent(90f), true), (Bent(50f), false));
             Assert.That(before.Min(), Is.GreaterThan(5f), "As fitted, the knee comes through, bent and half bent");
             for (int k = 0; k < before.Length; k++) Assert.That(after[k], Is.LessThan(before[k] * .1f), "It stays under the fabric, but for the fold behind it");
-            Assert.That(most, Is.LessThan(.01f), "Which is raised by millimetres");
+            Assert.That(moved.Max(), Is.LessThan(.01f), "Which is raised by millimetres");
+        }
+
+        // Behind the knee the skin goes 3 cm in, with steep sides. Deep in there it follows the shin late.
+        private static MeshSnapshot HollowLeg() =>
+            Leg(0f, (angle, y) => .07f - .03f * Mathf.Max(0f, -Mathf.Sin(angle)) * Mathf.Exp(-(y - Knee) * (y - Knee) / .001f), 161, 64);
+
+        private static BoneWeight LateWeights(Vector3 p, bool _)
+        {
+            float deep = Mathf.Clamp01((.072f - new Vector2(p.x, p.z).magnitude) / .02f);
+            return KneeWeights(p + Vector3.up * (deep * .08f), _);
         }
 
         [Test]
         public void FabricOverTheHollowOfAKneeIsDrawnIn()
         {
-            // Behind the knee the skin goes 2 cm in, and the fabric straight over it.
-            float Hollow(float angle, float y) => .07f - .02f * Mathf.Max(0f, -Mathf.Sin(angle)) * Mathf.Exp(-(y - Knee) * (y - Knee) / .0025f);
-            var body = Leg(0f, Hollow, 161, 64);
-            var fabric = Leg(0f, (_, __) => .074f, 36, 32, .05f, .75f);
-            var (before, after, _) = Cover(body, fabric, KneeWeights, false, (Bent(120f), true), (Bent(50f), false));
+            var (before, after, moved) = Cover(HollowLeg(), Leg(0f, (_, __) => .074f, 36, 32, .05f, .75f), LateWeights, false, (Bent(-80f), true));
             Assert.That(before[0], Is.GreaterThan(20f), "As fitted, the skin of the hollow gets ahead of the fabric");
-            Assert.That(after[0], Is.LessThan(before[0] * .1f), "It stays behind it");
-            Assert.That(after[1], Is.LessThan(before[1] + .5f), "Half bent too");
+            Assert.That(after[0], Is.LessThan(before[0] * .2f), "It stays behind it");
+            Assert.That(moved.Max(), Is.GreaterThan(.02f), "Which lies in the hollow at rest");
+        }
+
+        [Test]
+        public void WidePanelsDrawnIntoAHollowDoNotSpringBackOut()
+        {
+            // Panels of 3.5 by 3 cm lie flat over the bottom of the hollow: drawn in for the skin at one place, they bare it at the next.
+            var (before, after, moved) = Cover(HollowLeg(), Leg(0f, (_, __) => .074f, 21, 16, .05f, .75f), LateWeights, false, (Bent(-80f), true));
+            Assert.That(before[0], Is.GreaterThan(20f), "As fitted, the skin of the hollow gets ahead of the fabric");
+            Assert.That(after[0], Is.LessThan(before[0] * .1f), $"It stays behind it: {before[0]:F1} cm2, then {after[0]:F1}");
+            Assert.That(moved.Max(), Is.GreaterThan(.02f), "Which lies in the hollow at rest");
+        }
+
+        [Test]
+        public void AFoldedHemNearAHollowIsNotDrawnIn()
+        {
+            // The trouser leg ends 9 cm under the hollow, its last 4 cm turned up inside: at the hem it has no open edge.
+            const float hem = .31f, turned = .04f;
+            var flat = Leg(0f, (_, y) => y < hem - .001f ? .073f : .074f, 40, 32, hem - turned, .75f);
+            var fabric = MeshSnapshot.FromWorld(flat.worldVertices.Select(p => p.y < hem ? new Vector3(p.x, 2f * hem - p.y, p.z) : p).ToArray(), flat.triangles, true);
+            var (before, _, moved) = Cover(HollowLeg(), fabric, LateWeights, false, (Bent(-80f), true));
+            Assert.That(before[0], Is.GreaterThan(10f), "The skin of the hollow gets ahead of the fabric");
+            float atHem = fabric.groupRep.Select((v, g) => fabric.worldVertices[v].y < hem + .03f ? moved[g] : 0f).Max();
+            Assert.That(atHem, Is.LessThan(.002f), "The hem keeps its line");
         }
 
         [Test]

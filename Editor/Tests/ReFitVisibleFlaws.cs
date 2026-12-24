@@ -19,6 +19,8 @@ namespace Orbiters.ReFit.Editor.Tests
         private const float InSight = .08f;
         // Skin this near over the fabric is skin come through it, not a mane or a tail hanging over it.
         private const float PokeReach = .012f;
+        // Areas of skin through the fabric are told as on a body this tall, so that a model of five metres counts no more than a person.
+        private const float PersonHeight = 1.8f;
         // A crease: neighbouring faces turned this much more against each other than as authored (degrees).
         private const float Crease = 40f;
         private const float StretchMost = 1.7f, StretchLeast = .45f;
@@ -28,10 +30,12 @@ namespace Orbiters.ReFit.Editor.Tests
         public struct Result
         {
             public float pokeCm2, creaseCm, stretchCm2, visibleCm2;
+            /// <summary>Fabric with bare skin in sight out in front of it, however far out (<see cref="pokeCm2"/> stops at 12 mm), at a person's size.</summary>
+            public float throughCm2;
             /// <summary>One number to rank fits by: poke-through counts most, a crease as a strip 3 mm wide.</summary>
             public float Score => pokeCm2 + creaseCm * .3f + stretchCm2 * .25f;
             public List<(Vector3 at, Vector3 authoredAt, Vector3 from, float weight, string what)> spots;
-            public override string ToString() => $"visible flaws: score={Score:F1} poke={pokeCm2:F1}cm2 crease={creaseCm:F1}cm stretch={stretchCm2:F1}cm2 of {visibleCm2:F0}cm2 in sight; " +
+            public override string ToString() => $"visible flaws: score={Score:F1} poke={pokeCm2:F1}cm2 through={throughCm2:F1}cm2 crease={creaseCm:F1}cm stretch={stretchCm2:F1}cm2 of {visibleCm2:F0}cm2 in sight; " +
                 string.Join("; ", spots.Take(6).Select(s => $"{s.what} {s.weight:F1} at {s.at:F3}"));
         }
 
@@ -44,10 +48,12 @@ namespace Orbiters.ReFit.Editor.Tests
             var f = fitted.vertices;
             int count = tris.Length / 3;
             Vector3[] seenA = new Vector3[count], seenF = new Vector3[count];
-            var openA = Sight(sourceBody, a, tris, seenA, null, null);
+            var openA = Sight(sourceBody, a, tris, seenA, null, null, null);
             var openOver = new float[count];
             var under = new bool[count];
-            var openF = Sight(body, f, tris, seenF, under, openOver);
+            var through = new float[count];
+            var openF = Sight(body, f, tris, seenF, under, openOver, through);
+            float size = body.bounds.size.y / PersonHeight;
             Vector3 Normal(Vector3[] v, int t) => Vector3.Cross(v[tris[t * 3 + 1]] - v[tris[t * 3]], v[tris[t * 3 + 2]] - v[tris[t * 3]]);
             Vector3 Centre(Vector3[] v, int t) => (v[tris[t * 3]] + v[tris[t * 3 + 1]] + v[tris[t * 3 + 2]]) / 3f;
             var flaws = new List<(int face, float weight, string what)>();
@@ -58,6 +64,7 @@ namespace Orbiters.ReFit.Editor.Tests
                 if (openF[t] >= InSight) result.visibleCm2 += area;
                 // Weighed by its authored area: a spike's huge triangles must not count more than the hole they fill.
                 if (under[t] && (placed ? openOver[t] : openA[t]) >= InSight) { result.pokeCm2 += was; flaws.Add((t, was, "poke")); }
+                if (through[t] >= InSight && (placed || openA[t] >= InSight)) result.throughCm2 += was / (size * size);
                 if (openF[t] < InSight || was <= 1e-4f) continue;
                 Stretch(a, f, tris, t, out float least, out float most);
                 if (most <= StretchMost && least >= StretchLeast) continue;
@@ -110,8 +117,9 @@ namespace Orbiters.ReFit.Editor.Tests
             return result;
         }
 
-        // The share of the directions out of each face's front that see out, and their mean; the faces with skin just over them.
-        private static float[] Sight(Mesh body, Vector3[] cloth, int[] tris, Vector3[] mean, bool[] under, float[] openOver)
+        // The share of the directions out of each face's front that see out, and their mean; the faces with skin just over them, and
+        // how much of the skin nearest to each face inside the body sees out, however far off.
+        private static float[] Sight(Mesh body, Vector3[] cloth, int[] tris, Vector3[] mean, bool[] under, float[] openOver, float[] through)
         {
             var skin = MeshSnapshot.FromWorld(body.vertices, body.triangles, false);
             var skinIndex = MeshSnapshot.BuildIndex(skin);
@@ -141,10 +149,20 @@ namespace Orbiters.ReFit.Editor.Tests
                 if (under != null)
                 {
                     // Under skin: the first skin out of the fabric's front, near, is met from its inside.
-                    var over = skinIndex.Raycast(origin, n, PokeReach);
-                    under[t] = over.Found && Vector3.Dot(skinNormals[over.TriangleOrNone], n) > 0f;
+                    var over = skinIndex.Raycast(origin, n, float.MaxValue);
+                    bool inside = over.Found && Vector3.Dot(skinNormals[over.TriangleOrNone], n) > 0f;
+                    under[t] = inside && over.Distance <= PokeReach;
                     // The skin that hides it may itself be out of sight (under a mane, between the legs).
                     if (under[t]) openOver[t] = Open(origin + n * (over.Distance + .0004f), n, out _);
+                    if (inside)
+                    {
+                        // A lining's front faces into the body: the skin nearest to it is not over it. Nor is skin bare that has other
+                        // fabric straight over it.
+                        var nearest = skinIndex.ClosestPoint(origin, float.MaxValue);
+                        var outward = skinNormals[nearest.TriangleOrNone];
+                        var skinAt = nearest.Position + outward * .0004f;
+                        if (Vector3.Dot(outward, n) > 0f && !fabric.Raycast(skinAt, outward, 3f).Found) through[t] = Open(skinAt, outward, out _);
+                    }
                 }
                 open[t] = Open(origin, n, out mean[t]);
             });

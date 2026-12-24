@@ -35,7 +35,7 @@ namespace Orbiters.ReFit
         private const float Facing = .3f;
         // Skin of the target's main surface the laid source does not reach (grown hips, a sculpted edit) takes the source skin
         // met along its normal: inward this far (the target is larger there) or outward (smaller).
-        private const float GrownReach = .3f, ShrunkReach = .05f;
+        private const float GrownReach = .4f, ShrunkReach = .05f;
         // Rays out of the skin looking for fabric: straight out, and tilted this much (radians) around it.
         private const float RayTilt = .45f;
 

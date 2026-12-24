@@ -93,13 +93,9 @@ namespace Orbiters.ReFit
             wearer.index = state.targetBvh;
             var made = asset.groupRep.Select(v => asset.worldVertices[v]).ToArray();
             var positions = made.Select((p, g) => p + groupDeltas[g]).ToArray();
-            // Mostly nothing moves, and these are the weights it gets.
-            state.weightReport = new ReFitReport();
-            state.newWeights = NewWeights(state, groupDeltas, state.weightReport, out state.weightDebug);
-            state.weighedAs = (Vector3[])groupDeltas.Clone();
             var cover = new BendingCover(state.clothFit.Fabric, WeightTransfer.GroupTriangles(asset), asset.groupAdjacency, wearer.body, wearer.index,
                 WeightTransfer.LimbsOf(wearer, out var alone), alone, wearer.bends, state.cancellationToken);
-            int moved = cover.Cover(positions, Array.ConvertAll(asset.groupRep, v => state.newWeights[v]), out var weighed, out int bare, out int left);
+            int moved = cover.Cover(positions, Weigh, out var weighed, out int bare, out int left);
             if (moved == 0) return;
             state.raised = new Vector3[groupDeltas.Length];
             for (int g = 0; g < groupDeltas.Length; g++)
@@ -109,6 +105,15 @@ namespace Orbiters.ReFit
             }
             state.Report.Info("bending-covered", $"With the wearer's joints bent the skin showed under the clothing at {bare} places: {moved} points of it were " +
                 $"drawn into the hollow of a joint or raised over the skin; {left} are left.");
+
+            // The last weights it is looked at with are those it gets, if nothing else moves it.
+            BoneWeight[] Weigh(Vector3[] at)
+            {
+                state.weightReport = new ReFitReport();
+                state.weighedAs = at.Select((p, g) => p - made[g]).ToArray();
+                state.newWeights = NewWeights(state, state.weighedAs, state.weightReport, out state.weightDebug);
+                return Array.ConvertAll(asset.groupRep, v => state.newWeights[v]);
+            }
         }
 
         // The clothing's weights as it lies on the target (see WeightTransfer).

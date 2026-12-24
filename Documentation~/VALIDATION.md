@@ -1,6 +1,60 @@
 # Validation Records
 
-## Unreleased: Skin Weights Are Those of the Skin Under the Clothing (revision 24)
+## Unreleased: Bent Joints, Size, Tightness and Speed (revision 26)
+
+@@SUITE@@
+**Skin at bent joints.** The bands of bare skin under the onesie's knees did not come from its weights: with the skin's weights straight
+under each point, not evened out at all, 305 of 436 cm2 stayed bare. The leg is digitigrade: behind the knee the onesie spans a deep
+crease with 3 cm of air, and in the crouch the skin deep in it gets ahead of the fabric. The ovals on the Ultinova's inner thighs are
+fabric at the middle of two thighs that pass into each other by 2 cm. `BendingCover` (DESIGN.md) moves both at rest.
+
+- The ovals needed the ties between the two trouser legs dropped where the legs part in a pose: tied, each leg held the other's fabric
+  in its own skin.
+- The bent wearer's shins go under it, as in the suite's crouch. Splayed with the thighs, the pose missed the last patch at the knee.
+- Tried and dropped: weights corrected in the bent poses (tore the crotch and the crease); weights from the skin straight under each
+  point; less evening out; drawing the fabric in at the groin (pulled the front of the crotch 97 mm); spreading the moves by
+  averaging over neighbours instead of the elastic solve (ragged hems); more than two rounds; new weights for raised fabric (it
+  took the other leg's).
+
+**Size.** Every body is fitted at the size of a person. A sleeve and its body scaled by .4, 1 and 3 give the same fit up to the scale
+within .2 mm at a person's size (`ReFitSizeTests`). `fbx`, 5.2 m tall, still does not go round its horn: its seenPoke reads 0 (6328 in
+`r8`) because the measure counts skin up to 12 mm over the fabric and the horn stands farther out. By depth it is hardly better:
+64 to 52 points more than 3 mm inside, the deepest 99 mm as before. Read seenPoke without `fbx`.
+
+**Tightness.** Median room between the clothing and the skin, mm:
+
+| garment | 0 | .5 (as made) | .9 |
+|---|---|---|---|
+| comfy-sweater | 15.5 | 11.4 | 9.7 |
+| fashion-ultipaw-jacket over its vest | 35.7 | 30.1 | 23.7 |
+| fishing-ultipaw-shorts | 18.1 | 14.0 | 12.4 |
+| latex-catsuit | 7.2 | 4.5 | 3.4 |
+| onesie | 11.5 | 10.0 | 8.4 |
+
+**One bad shape.** 0.8.5 refused whole fits (`tube-geometry-invalid`) when a followed shape ruined closed tubes or loose parts. Fitted with
+every shape of the body asked for, in both modes: `classy-chain` (156 shapes), `latex-collar` (195), `latex-corset` (195), `rex-jacket`
+(488) and `fashion-ultipaw-vest` (497). All were fitted, no shape was thrown off, the only warning of the fit was `cloth-fit-limited`.
+
+**Speed.** 0.8.4, the elastic fit before this section (`integ`) and now, interleaved, registrations forgotten before each run, the
+lowest of 5, 7 and 3 runs. Other programs were running in most of them, so take them as about right:
+
+| garment | processor s: 0.8.4 | integ | now | clock s: 0.8.4 | integ | now | of it bending |
+|---|---|---|---|---|---|---|---|
+| comfy-sweater | 5.9 | 2.7 | 2.7 | 3.4 | 2.0 | 2.5 | 4 % |
+| hoodie | 7.4 | 2.7 | 3.7 | 2.6 | 1.5 | 1.7 | 6 % |
+| onesie | 15.9 | 6.8 | 7.1 | 14.6 | 3.1 | 4.0 | 6 % |
+| fishing-ultinova-jacket | 8.7 | 2.7 | 2.5 | 8.4 | 4.3 | 3.0 | 3 % |
+| fishing-ultirex-shorts | 16.2 | 6.3 | 8.1 | 7.4 | 3.6 | 4.2 | 4 % |
+| fashion-ultipaw-vest | 20.5 | 6.8 | 7.7 | 14.4 | 4.1 | 5.8 | 6 % |
+| lamiho-ultipaw-pants | 7.1 | 3.3 | 3.7 | 4.5 | 1.8 | 2.4 | 4 % |
+| lamiho-ultinova-pants | 8.2 | 2.8 | 3.6 | 4.9 | 1.7 | 2.3 | 7 % |
+| **together** | 89.8 | 34.0 | 39.1 | 60.2 | 22.0 | 25.9 | 5 % |
+
+Ten rounds of the drape in place of fourteen saved 5 % and gave some garments more creases: not taken. Not all of what the solver does
+is stable on `latex-catsuit` and `fishing-ultirex-shorts`: rounding alone moves some points by millimetres there (the same input still
+gives the same bits), so compare sums of metrics, not vertices.
+
+## Unreleased: Skin Weights Are Those of the Skin Under the Clothing (revision 26)
 
 38 regression cases, before → after. Crouch and spread: clothing points over 3 mm in the body. motionAdded: covered skin
 vertices that come through in the motion check and do not at rest.
@@ -31,8 +85,8 @@ All cases but the suits: crouch 21331 → 17010 (in the skin the fabric lies on:
 - The weight step, two runs each, before → after: classy-chain 196-231 → 217-230 ms, classy-pants 67-130 → 92-146, comfy-sweater
   58-61 → 66-76, hoodie 20-33 → 33-38, onesie 326-952 → 280-299, rex-jacket (18305 vertices) 320-397 → 390-501. Clothing that
   keeps its armature did without this step and now takes .01 to .6 s for it.
-- Remaining: fabric that rests inside the body shows it when the body opens (the inner thighs of the Ultinova, which pass
-  through each other at rest), and the onesie's band over the knees.
+- What was left, fabric that rests inside the body between the Ultinova's thighs and the onesie's band over the knees, is covered
+  by the section above.
 
 ## Unreleased: The Cloth Fit Is One Elastic Solve (revision 25)
 

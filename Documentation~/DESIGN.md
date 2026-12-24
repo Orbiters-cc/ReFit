@@ -100,14 +100,14 @@ body or the shapes it shows, or to sit closer or looser (Tightness), and shapes 
   (buttons, belts), and pieces hanging farther off it (a lace) to the fabric between them and the skin, less the farther. Conjugate gradients with a 3x3 block per group, Burst, one thread, strict floating point: the same
   bits every time.
 - **Coverage.** A target vertex is covered where its counterpart on the source (the registered source within 1.2 cm,
-  facing the same way; for main skin farther away, the registered source met along its normal, 30 cm inward or 5 cm
+  facing the same way; for main skin farther away, the registered source met along its normal, 40 cm inward or 5 cm
   outward) was under the authored fabric: fabric turned the same way met straight out of the skin, or along two of four
   rays tilted 26 degrees (folds the fabric bridges). Skin past a hem is never covered, nor skin inside the body (the first
   surface met straight and tilted out of it is met from behind: the closed end of a neck, parts shrunk away), nor fluff the
   source lacks. A part of the target's body at least 5 cm thick that the source lacks (a larger chest), or whose
   counterpart was only met along its normal (hips twice the source's), is: the fabric is first moved out of it along the
-  fabric's own way out, up to 30 cm, where that skin is the first the way out meets (past other skin it goes through the
-  other thigh), and may slide by half of that more.
+  fabric's own way out, up to 40 cm, where that skin is the first the way out meets, turned no more than 60 degrees from it
+  (past other skin it goes through the other thigh), and may slide by .7 of that more.
 - **Parts of the body lie on one side of the fabric.** A separate part of the body's skin (a tuft, a feather card, a horn) lies
   wholly over the fabric or wholly under it, as the clothing was made over the source's (`PieceSkin`, `FollowSkin`): cut in
   two by it, tips came through on their own. Where it lies over, the fabric passes in the room there is above the body's own
@@ -257,7 +257,8 @@ not added to the renderer's deforming bone list.
 
 Weights alone do not keep the skin covered while a joint bends, so the fitted clothing is looked at on the bent wearer and moved
 **at rest** where skin shows (`BendingCover`, `ReFitEngine.CoverBending`). The wearer takes two poses from its humanoid joints
-(all joints far bent; legs apart with the arms forwards; half-bent joints and steps added time and nothing to see), the clothing
+(all joints far bent, the shins under the wearer as in a crouch with the feet on the ground; legs apart with the arms forwards;
+half-bent joints and steps added time and nothing to see), the clothing
 follows with the weights it gets where it lies, and each triangle of skin that was covered at rest is looked at: bare when no
 fabric is met straight out of it and it is seen from at least three of nine directions past the body and the clothing. Skin
 pressed to other skin is not. Three things bare skin:
@@ -265,8 +266,9 @@ pressed to other skin is not. Three things bare skin:
 - **A hollow the fabric spans.** Behind the knee of a digitigrade leg clothing hangs over a deep crease with centimetres of air.
   Bent, the skin deep in it gets ahead of the fabric, whatever its weights. Skin of one limb alone with more than 8 mm of room,
   beside a wall of the same limb (within 10 cm: a hollow; the front of loose shorts is none), with the fabric found beneath it
-  in the deepest pose, draws fabric less than 4 cm off in to 4 mm. Hems and waistbands (5 cm along the fabric) are not drawn:
-  they keep their line. Skin seen through the opening of a loose leg has no fabric beneath it, and is left.
+  in the deepest pose, draws fabric less than 4 cm off in to 4 mm. Fabric within 12 cm of where it ends is not drawn: nothing past
+  it holds it there, and a hem or waistband keeps its line. It ends at an open edge, or where it turns over (a hem modelled as a
+  fold). Skin seen through the opening of a loose leg has no fabric beneath it, and is left.
 - **Limbs that pass through each other at rest.** Fabric between thick thighs lies inside the skin of both until they part. Skin
   inside another limb (not inside fur of its own) with fabric up to 4 cm beneath it, bare in a pose, raises that fabric out of
   its own limb, into the other; at a hem 6 mm at most.
@@ -276,12 +278,16 @@ pressed to other skin is not. Three things bare skin:
 What the bare skin asks is a set of contacts on the same elastic clothing as the fit (reach 3 cm), so the fabric around gives
 way with it and a button or a lining comes along; the two legs of trousers touch too, but part in a pose, and are not held
 together. A corner of a wide triangle moves at most 1.3 times what is asked of it; what lay over the skin at rest stays over it.
-Two rounds of looking and moving; skin still bare asks sixteen times as strongly, and more rounds pull the fabric to and fro.
-Fabric drawn in then takes the weights of the skin it lies on, raised fabric keeps those of where it lay: out of its own limb it
-would take the other's. The report says how much was bare, moved and left (`bending-covered`). Clothing that is not fitted (on
+Three rounds of looking and moving; skin still bare asks sixteen times as strongly.
+
+After the first round the fabric is weighed anew, and then no more, so the later rounds look at it bent as it will be: drawn in, it
+takes the weights of the skin it lies on; raised, it keeps those of where it lay, for out of its own limb it would take the
+other's. Drawn into a hollow it may still lie millimetres under the skin when bent. That skin then asks it out by what shows and
+3 mm, along the way at rest that the fabric's own bones turn into the skin's bent normal (at a far bent knee the skin's normal at
+rest points elsewhere). Skin keeps both of its requests, in and out: with only the last one, fabric drawn in sprang back out. The report says how much was bare, moved and left (`bending-covered`). Clothing that is not fitted (on
 its own body) is not moved.
 
-It is kept cheap: the weights are made once when nothing is drawn in; only skin worn at rest is looked at; most of it is still
+It is kept cheap: the weights are made once when nothing is moved, else twice; only skin worn at rest is looked at; most of it is still
 under the triangle of fabric that covered it, which takes no search; a pose where nothing shows is done after one look; the bent
 surfaces reuse the trees of the ones at rest, refitted, the body's only when something may show.
 
@@ -417,6 +423,9 @@ integrity checking.
   since it was last met (same order, same arithmetic, identical output); inpainting skips parts with no known change.
 - Record where the time goes inside the slow phases (`registration-timing`, `deformation-timing`, the fit's set-up
   and rounds, the coverage's build, passes and regularization) and measure before optimizing.
+- Judge a step by its processor time too, not only by the clock. A parallel loop over a few microseconds of work wakes every core
+  for longer than the work takes (the registration's solver shares its ranges out over four threads), and one that allocates
+  makes the threads wait for each other at the editor's collector (a point's bones and weights lie in place, `WeightTransfer`).
 - Distance ties (a point equally close to two triangles, a ray through a shared edge) break by the lower triangle index,
   and bounds are widened by a rounding slack so no node holding a possible answer is pruned: a query's answer depends
   on the triangles only, never on how the hierarchy was built, refitted, traversed or seeded (`SurfaceBvh`'s remarks).

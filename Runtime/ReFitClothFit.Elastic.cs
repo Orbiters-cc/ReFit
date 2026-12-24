@@ -45,7 +45,7 @@ namespace Orbiters.ReFit
         private const float MostSunk = .065f, OwnShare = .3f;
         // A part of the body the source lacks is this thick at least (thinner: fluff). Fabric turned as its skin (dot) comes out
         // of it, and covers its skin where it came out this far.
-        private const float FluffThickness = .05f, BulgeFacing = .7f, RaisedLeast = .01f;
+        private const float FluffThickness = .05f, BulgeFacing = .5f, RaisedLeast = .01f;
         // Contacts: how far a point of the fabric may lie under its skin, how far out of the skin its fabric is looked for.
         private const float SunkReach = .08f;
         // A contact asks the fabric for no more than the motion of its skin, what the fabric lacked of its room as made, and this
@@ -55,7 +55,7 @@ namespace Orbiters.ReFit
         private const float DeepReach = .15f;
         // Skin is held under the fabric that covered it, and fabric over the skin it lay on, not farther than this from there (more as
         // the fabric slides, and by this share of how far it was raised).
-        private const float SamePlace = .03f, OffShare = .5f;
+        private const float SamePlace = .03f, OffShare = .7f;
         // Skin the target has more of counts as covered with its fabric up to this far beneath it (deeper, where the fabric is raised).
         private const float GrownSunk = .06f;
         // Coarse fabric sags into covered skin this far between its vertices.

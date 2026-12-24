@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using UnityEditor;
 using UnityEngine;
@@ -441,6 +442,7 @@ namespace Orbiters.ReFit.Editor.Tests
 
                 FbxSettingsOverride?.Invoke(request.settings);
                 var originalClothing = MeshSnapshot.Capture(fixture.clothingA, false, null, new ReFitReport());
+                var made = WorldVertices(fixture.clothingA);
                 var comp = new ReFitEngine().Run(request);
                 try
                 {
@@ -464,6 +466,7 @@ namespace Orbiters.ReFit.Editor.Tests
                     Debug.Log($"[ReFit Tests] {label} base generated->expected {baseForward}");
                     Debug.Log($"[ReFit Tests] {label} base expected->generated {baseReverse}");
                     Debug.Log($"[ReFit Tests] {label} base triangle quality {baseQuality}");
+                    LogHornCover(label, fixture, made, generated);
                     if (asymmetricAuthoredCoverage)
                         AssertFbxSurfaceMetrics($"{label} base generated->expected", baseForward, 0.010f, 0.025f, 0.04f, 0.30f);
                     else
@@ -504,6 +507,37 @@ namespace Orbiters.ReFit.Editor.Tests
                 }
             }
         }
+
+        /// <summary>
+        /// What the distances to the authored result do not tell (the tube left as made scores .015 of generated->expected): how far
+        /// the rim is pulled down, and how much of the horn is bare.
+        /// </summary>
+        private static void LogHornCover(string label, FbxResultFixture fixture, Vector3[] made, SkinnedMeshRenderer generated)
+        {
+            const float rim = 2.6f;
+            Mesh World(Vector3[] vertices, SkinnedMeshRenderer of) => new Mesh
+            {
+                indexFormat = UnityEngine.Rendering.IndexFormat.UInt32, vertices = vertices, triangles = of.sharedMesh.triangles
+            };
+            var fitted = WorldVertices(generated);
+            var meshes = new[]
+            {
+                World(WorldVertices(fixture.sourceBody), fixture.sourceBody), World(made, fixture.clothingA),
+                World(WorldVertices(fixture.targetBody), fixture.targetBody), World(fitted, generated)
+            };
+            try
+            {
+                float drop = Enumerable.Range(0, made.Length).Where(v => made[v].y > rim).Max(v => made[v].y - fitted[v].y);
+                Debug.Log($"[ReFit Tests] {label} base horn: rim pulled down {drop * 1000f:0} mm at most, " +
+                          $"bare skin at any depth {ReFitVisibleFlaws.Measure(meshes[0], meshes[1], meshes[2], meshes[3], false).throughCm2:0} cm2");
+            }
+            finally
+            {
+                foreach (var mesh in meshes) Object.DestroyImmediate(mesh);
+            }
+        }
+
+        private static Vector3[] WorldVertices(SkinnedMeshRenderer renderer) => MeshSnapshot.Capture(renderer, false, null, null).worldVertices;
 
         private static void HumanoidAliases_MapAccessoryBonesToAvatarBones()
         {
@@ -1212,7 +1246,7 @@ namespace Orbiters.ReFit.Editor.Tests
                     AssertTrue(!stage.sourceNeutralPoseApplied && !stage.targetNeutralPoseApplied,
                         "No-source staging should preserve the authored pose instead of applying a humanoid neutral pose.");
 
-                    var poseDifference = MeasureBonePoseDifference(beforePose, stage.targetBody);
+                    var poseDifference = MeasureBonePoseDifference(beforePose, stage.targetBody, stage.stagingRoot.transform);
 
                     Debug.Log(
                         $"[ReFit Tests] Real hoodie no-source staging pose parity: " +
@@ -2717,9 +2751,11 @@ namespace Orbiters.ReFit.Editor.Tests
             return snapshot;
         }
 
+        /// <summary>At the avatar's own size: the stage is scaled as a whole to that of a person.</summary>
         private static BonePoseDifferenceMetrics MeasureBonePoseDifference(
             BonePoseSnapshot before,
-            SkinnedMeshRenderer afterRenderer)
+            SkinnedMeshRenderer afterRenderer,
+            Transform stagingRoot)
         {
             AssertTrue(before.positions != null && before.rotations != null,
                 "Cannot compare an empty bone pose snapshot.");
@@ -2736,7 +2772,7 @@ namespace Orbiters.ReFit.Editor.Tests
                     continue;
 
                 metrics.bones++;
-                metrics.maxPosition = Mathf.Max(metrics.maxPosition, Vector3.Distance(before.positions[i], bone.position));
+                metrics.maxPosition = Mathf.Max(metrics.maxPosition, Vector3.Distance(before.positions[i], stagingRoot.InverseTransformPoint(bone.position)));
                 metrics.maxRotation = Mathf.Max(metrics.maxRotation, Quaternion.Angle(before.rotations[i], bone.rotation));
             }
 

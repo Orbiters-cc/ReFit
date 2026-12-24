@@ -15,12 +15,12 @@ namespace Orbiters.ReFit
         private const int Rounds = 14, RampRounds = 8;
         // How closely the fabric follows the motion asked of it; the reach of a push over it in the first rounds, and in those after,
         // which take it back by Settled of what the first pushed it off that motion, as far as the contacts let it.
-        private const double FollowReach = .015, WideReach = .08, FineReach = .03;
-        private const int WideRounds = 8;
+        private const double FollowReach = .03, WideReach = .08, FineReach = .03;
+        private const int WideRounds = 8, FollowPasses = 3;
         private const float Settled = .5f;
         // What the first rounds leave a contact lacking beyond this is no bump under the fabric but skin at odds with other skin.
         private const float FineMost = .014f;
-        private const float Met = .001f, MetShare = .001f;
+        private const float Met = .001f, MetShare = .0005f;
         private const int FirstIterations = 300, RoundIterations = 25, RoundSolves = 3;
         // Points this near their contact are watched: they hold in a solve that would take them past it.
         private const float Nearby = .004f;
@@ -552,11 +552,22 @@ namespace Orbiters.ReFit
             float[] lacks, float[] skinLacks, Vector3[] pointMotion, Vector3[] skinMotion, Vector3[] pointSkin, ReFitReport report, string label, Action<float> progress)
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
+            // The fabric takes the motion asked of it, smoothed: what a pass leaves out is asked of it again, so only noise stays out.
             var move = new double[groupCount * 3];
-            for (int g = 0; g < groupCount; g++) { move[3 * g] = wish[g].x; move[3 * g + 1] = wish[g].y; move[3 * g + 2] = wish[g].z; }
             var contacts = new List<ReFitElasticCloth.Contact>();
-            int iterations = follow.Solve(move, wish, contacts, FirstIterations);
-            // The fabric takes the motion asked of it, then gives way from there: far around first, then close by.
+            int iterations = 0;
+            var left = wish;
+            for (int pass = 0; pass < FollowPasses; pass++)
+            {
+                var part = new double[move.Length];
+                for (int g = 0; g < groupCount; g++) { part[3 * g] = left[g].x; part[3 * g + 1] = left[g].y; part[3 * g + 2] = left[g].z; }
+                iterations += follow.Solve(part, left, contacts, FirstIterations);
+                for (int i = 0; i < move.Length; i++) move[i] += part[i];
+                var motions = Motions();
+                left = new Vector3[groupCount];
+                for (int g = 0; g < groupCount; g++) left[g] = wish[g] - motions[g];
+            }
+            // Then it gives way from there: far around first, then close by.
             var followed = Motions();
             var from = followed;
             var beyond = new double[move.Length];
@@ -580,19 +591,20 @@ namespace Orbiters.ReFit
             double[] best = null;
             for (; ; round++)
             {
-                if (round == WideRounds)
-                {
-                    from = Motions();
-                    Array.Clear(beyond, 0, beyond.Length);
-                    var back = new Vector3[groupCount];
-                    for (int g = 0; g < groupCount; g++) back[g] = (followed[g] - from[g]) * Settled;
-                    workspace = new ReFitElasticCloth.Workspace(back);
-                }
                 cancellation.ThrowIfCancellationRequested();
                 watch.Restart();
                 strength = FirstStrength * Mathf.Pow(ContactStrength / FirstStrength, Mathf.Min(1f, (float)round / RampRounds));
                 Place();
                 if (index == null) index = MeshSnapshot.BuildIndex(surface); else index.Refit(surface.worldVertices);
+                if (round == WideRounds)
+                {
+                    from = Motions();
+                    Array.Clear(beyond, 0, beyond.Length);
+                    var stays = OverOtherSkin();
+                    var back = new Vector3[groupCount];
+                    for (int g = 0; g < groupCount; g++) if (!stays[g]) back[g] = (followed[g] - from[g]) * Settled;
+                    workspace = new ReFitElasticCloth.Workspace(back);
+                }
                 worst = FindContacts();
                 if (round == 0) deepest = worst;
                 queryMs += watch.ElapsedMilliseconds;
@@ -642,6 +654,24 @@ namespace Orbiters.ReFit
                 surface.CacheFaceNormals();
             }
 
+            // The fabric over skin that is no candidate (around a tail the source has not): nothing would hold it out of that.
+            bool[] OverOtherSkin()
+            {
+                var over = new bool[groupCount];
+                var hidden = body.HiddenVertices();
+                var known = new bool[body.worldVertices.Length];
+                foreach (int t in candidates) known[t] = true;
+                Parallel.For(0, known.Length, t =>
+                {
+                    if (known[t] || hidden != null && hidden[t]) return;
+                    var hit = index.Ray(body.worldVertices[t], body.worldNormals[t], CoverReach, true, SurfaceRules.Facing(surface.FaceNormals, body.worldNormals[t], Facing));
+                    if (!hit.Found) return;
+                    var cover = Covering(hit);
+                    over[cover.a] = over[cover.b] = over[cover.c] = true;
+                });
+                return over;
+            }
+
             // The contacts near: the deepest shortfall.
             float FindContacts()
             {
@@ -657,7 +687,7 @@ namespace Orbiters.ReFit
                     var normal = hit.normal;
                     var moved = Displaced(p.a) * p.bary.x + Displaced(p.b) * p.bary.y + Displaced(p.c) * p.bary.z;
                     if (pointSkin != null && Away(skin, pointSkin[i], pointMotion[i] - (wish[p.a] * p.bary.x + wish[p.b] * p.bary.y + wish[p.c] * p.bary.z), p.apart) ||
-                        Vector3.Dot(moved, normal) + missing > Most(pointMotion[i], normal, moved, lacks[i])) return;
+                        Vector3.Dot(moved, normal) + missing > Mathf.Max(Most(pointMotion[i], normal, moved, lacks[i]), Given(p.a, p.b, p.c, p.bary, normal))) return;
                     fabricContacts[i] = Hold(p.a, p.b, p.c, p.bary, normal, Vector3.Dot(skin, normal) + gaps[i], p.area);
                 });
                 Parallel.For(0, candidates.Length, c =>
@@ -682,7 +712,7 @@ namespace Orbiters.ReFit
                         if (over != 0 && LimbMask(over) != 0 && (LimbMask(over) & skinMask[t]) == 0) return;
                     }
                     var moved = Over(on);
-                    if (Vector3.Dot(moved, normal) + skinGaps[c] - height > Most(skinMotion[c], normal, moved, skinLacks[c])) return;
+                    if (Vector3.Dot(moved, normal) + skinGaps[c] - height > Mathf.Max(Most(skinMotion[c], normal, moved, skinLacks[c]), Given(a, b, d, on.bary, normal))) return;
                     held[c] = true;
                     skinContacts[c] = Hold(a, b, d, on.bary, normal, Vector3.Dot(skin, normal) + skinGaps[c], skinArea[t]);
                 });
@@ -739,6 +769,9 @@ namespace Orbiters.ReFit
             // The most a contact may move the fabric along normal.
             float Most(Vector3 motion, Vector3 normal, Vector3 moved, float lack) =>
                 Vector3.Dot(motion, normal) + lack + Slack + Mathf.Min(MostSlide, SlideShare * (motion - moved).magnitude);
+
+            // How far along normal the first rounds took the fabric: a contact may keep it there as it settles.
+            float Given(int a, int b, int c, Vector3 bary, Vector3 normal) => round < WideRounds ? float.MinValue : Vector3.Dot(from[a] * bary.x + from[b] * bary.y + from[c] * bary.z, normal);
 
             // The contact keeping a point of the fabric at least this far along normal.
             ReFitElasticCloth.Contact Hold(int a, int b, int c, Vector3 bary, Vector3 normal, float along, float over) => new ReFitElasticCloth.Contact

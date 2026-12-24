@@ -137,6 +137,36 @@ namespace Orbiters.ReFit.Editor.Tests
         }
 
         [Test]
+        public void TightnessTakesTheFabricInOrOutOnly()
+        {
+            var body = Shell(Vector3.zero, Radius, 24, 48);
+            var target = Shell(Vector3.zero, Radius * 1.3f, 24, 48);
+            Vector3[] At(float room, float? tightness)
+            {
+                var cloth = Shell(Vector3.zero, Radius + room, 32, 64);
+                var fit = new ReFitClothFit(cloth, Bindings(cloth, body), body, null, CancellationToken.None);
+                if (tightness.HasValue) fit.tightness = tightness.Value;
+                return Fitted(cloth, fit.Fit(body, null, Laid(body, target), target, target.Index(), null, null, null, null));
+            }
+            float Room(float room, float tightness)
+            {
+                var rooms = At(room, tightness).Select(p => p.magnitude - Radius * 1.3f).OrderBy(r => r).ToArray();
+                Assert.That(rooms[0], Is.GreaterThan(0f), "Never through the skin.");
+                Assert.That(rooms[rooms.Length - 1] - rooms[0], Is.LessThan(.004f), "Evenly all around.");
+                return rooms[rooms.Length / 2];
+            }
+            CollectionAssert.AreEqual(At(.012f, null), At(.012f, .5f), "Balanced is the fit as made, bit for bit.");
+            foreach (float made in new[] { Radius * .03f, .012f, .03f })
+            {
+                float loose = Room(made, 0f), balanced = Room(made, .5f), snug = Room(made, .9f), snuggest = Room(made, 1f);
+                Assert.That(loose, Is.GreaterThan(balanced + .003f));
+                Assert.That(snug, Is.LessThan(made < .01f ? balanced + .0005f : balanced - .003f));
+                Assert.That(snuggest, Is.LessThan(snug + .0005f));
+            }
+            Assert.That(Room(.03f, 1f), Is.GreaterThan(Room(.012f, 1f)), "What lay over other fabric still does.");
+        }
+
+        [Test]
         public void ClothingResizedIntoTheBodyGoesAroundIt()
         {
             var body = Shell(Vector3.zero, Radius, 24, 48);

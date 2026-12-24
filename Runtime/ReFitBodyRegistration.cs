@@ -446,6 +446,9 @@ namespace Orbiters.ReFit
         // Nodes are worked in at most this many ranges, whatever the machine: the dot products are summed per range, then over
         // the ranges in order, so the same count on every machine gives the same bits (a count from the cores would not).
         private const int MaxRanges = 64;
+        // The ranges are shared out over this many threads: each step is over in some microseconds, and waking every core for it
+        // takes longer than the step.
+        private const int Threads = 4;
         // Each solve is this many cycles: the coarse correction, then the conjugate gradients from there (restarted).
         private const int Cycles = 2;
         // Coarse nodes gather the welded skin in cubes this large; the coarse system is solved this far.
@@ -465,6 +468,11 @@ namespace Orbiters.ReFit
             int n = move.Length;
             int ranges = Math.Max(1, Math.Min(n / 512 + 1, MaxRanges));
             int span = (n + ranges - 1) / ranges;
+            int threads = Math.Min(Threads, ranges);
+            void OverRanges(Action<int> work) => Parallel.For(0, threads, thread =>
+            {
+                for (int range = ranges * thread / threads; range < ranges * (thread + 1) / threads; range++) work(range);
+            });
             // Interleaved by axis: [3i + axis].
             var x = new double[3 * n];
             var b = new double[3 * n];
@@ -488,7 +496,7 @@ namespace Orbiters.ReFit
             // The inner loops (ReFitRegistrationKernels) over fixed ranges of nodes; the arrays are pinned per call.
             void Multiply(double[] input, double[] output, bool dot)
             {
-                Parallel.For(0, ranges, range =>
+                OverRanges(range =>
                 {
                     fixed (double* pin = input, pout = output, ppartial = partial)
                     fixed (int* pstart = graph.start, pnext = graph.next)
@@ -511,7 +519,7 @@ namespace Orbiters.ReFit
             {
                 // r = b - A x, z = r / diag, p = z; rz and |b|² per axis.
                 Multiply(x, q, false);
-                Parallel.For(0, ranges, range =>
+                OverRanges(range =>
                 {
                     fixed (double* pb = b, pq = q, pr = r, pz = z, pp = p, pd = diagonal, ppartial = partial)
                         ReFitRegistrationLoops.Start(pb, pq, pr, pz, pp, pd, range * span, Math.Min(n, (range + 1) * span), ppartial + range * 9);
@@ -538,7 +546,7 @@ namespace Orbiters.ReFit
                         if (active[axis] && pq[axis] <= 0) active[axis] = false;
                         alpha[axis] = active[axis] ? rz[axis] / pq[axis] : 0;
                     }
-                    Parallel.For(0, ranges, range =>
+                    OverRanges(range =>
                     {
                         fixed (double* px = x, pr = r, pz = z, pp = p, pq2 = q, pd = diagonal, ppartial = partial)
                             ReFitRegistrationLoops.Step(px, pr, pz, pp, pq2, pd, alpha[0], alpha[1], alpha[2], range * span, Math.Min(n, (range + 1) * span),
@@ -557,7 +565,7 @@ namespace Orbiters.ReFit
                     }
                     if (!(active[0] || active[1] || active[2])) { iteration++; break; }
                     int mask = (active[0] ? 1 : 0) | (active[1] ? 2 : 0) | (active[2] ? 4 : 0);
-                    Parallel.For(0, ranges, range =>
+                    OverRanges(range =>
                     {
                         fixed (double* pp = p, pz = z)
                             ReFitRegistrationLoops.Direction(pp, pz, beta[0], beta[1], beta[2], mask, range * span, Math.Min(n, (range + 1) * span));

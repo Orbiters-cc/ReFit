@@ -130,7 +130,7 @@ namespace Orbiters.ReFit
         /// make the clothing swing with their physics. Null when none does.
         /// </summary>
         /// <param name="assetBoneToNew">The clothing's bones in the bone list the weights are for.</param>
-        private static WeightTransfer.Wearer DescribeWearer(NormalizedStage stage, MeshSnapshot asset, MeshSnapshot targetBody, int[] assetBoneToNew)
+        private static WeightTransfer.Wearer DescribeWearer(NormalizedStage stage, MeshSnapshot asset, MeshSnapshot targetBody, int[] assetBoneToNew, int newBoneCount)
         {
             var onTarget = Counterparts(stage);
             var standsFor = asset.bones.Select(bone => onTarget(bone) ??
@@ -154,7 +154,7 @@ namespace Orbiters.ReFit
                 body = targetBody, boneToNew = BuildBodyBoneRemap(targetBody.bones, represented, assetBoneToNew[top]),
                 boneRegions = Array.ConvertAll(targetBody.bones, RegionOf), assetBoneRegions = Array.ConvertAll(standsFor, RegionOf),
                 assetBoneIsExtra = standsFor.Select((bone, k) => bone == null && !shared.Contains(assetBoneToNew[k])).ToArray(),
-                segments = new List<(BodyRegion, Vector3, Vector3)>()
+                segments = new List<(BodyRegion, Vector3, Vector3)>(), bends = BendWearer(stage, asset, targetBody, assetBoneToNew, standsFor, newBoneCount)
             };
             foreach (var (bone, child) in RetargetSegments)
             {

@@ -10,17 +10,27 @@
   straps, and a body shape no longer pushes a narrow muscle through the fabric.
 - **Shoulders are lit as they lie.** Clothing brought to wider shoulders kept its old normals, which looked like dark holes
   between the hood and the sleeve of a hoodie.
+- **One bad body shape no longer stops a refit.** Shapes that crush or tear closed tubes, buttons and other loose parts ended a
+  fit with "0 of 1 part fitted" (`tube-geometry-invalid`). Every shape is now fitted as well as it can be.
 - **The report says what is left**: how far skin still shows through the finished fit, and through each shape
   (`cloth-fit-limited`, in place of `drape-limited`).
-- **The settings of the passes it replaces are gone**: Fit (Loose, Balanced, Snug) and its tightness, Clearance, Fix clipping,
-  Offset mode, Garment type and the refit's own smoothing. Clothing keeps the room it had as it was made. For callers:
-  `ReFitSettingsPresets`, `ReFitClothingDetection`, `ReFitDeclip` and those fields of `ReFitSettings` no longer exist;
-  `RefitJob.Tightness` and `RefitJob.FixClipping` of Orbiters Toolkit have no effect.
+- **Any size of avatar.** Every body is fitted at the size of a person, so clothing on an avatar of 60 cm or of 5 m is fitted as
+  on one of ordinary height.
+- **Fit means one thing.** Balanced keeps the room the clothing was made with, Loose gives it a little more, Snug takes part of it
+  away, never through the skin or a garment under it; hems, sleeves and folds keep their shape. The window's Fit choice,
+  My Avatar's and MCB's slider set the same value, `ReFitSettings.tightness` (0 to 1, .5 as made).
+- **The settings of the passes it replaces are gone**: Clearance, Fix clipping, Offset mode, Garment type and the refit's own
+  smoothing. For callers: `ReFitSettingsPresets`, `ReFitClothingDetection`, `ReFitDeclip` and those fields of `ReFitSettings` no
+  longer exist; `RefitJob.FixClipping` of Orbiters Toolkit has no effect.
 - **Clothing follows the body when it moves.** A refit now gives the clothing the skin weights of the skin it lies on, also
   when it keeps its own armature (every refit from My Avatar): crouching or spreading the legs no longer brings whole
   thighs through trousers made for another body. Cloth hanging loose, bones only the clothing has (skirt or hood physics) and
   parts that move as one (a button) keep their own. For callers: `transferWeights` applies to every mesh refit;
   `inpaintSkinningChange` and `extraBoneWeightThreshold` of `ReFitSettings` no longer exist.
+- **Skin stays covered at bent knees and elbows.** After the fit ReFit bends the avatar's joints and looks where skin comes out
+  from under the clothing: behind a knee, on the seat, on thighs that pass into each other while standing. There the clothing is
+  drawn into the hollow or lifted a little, so a crouch or a wide stance no longer shows bands and spots of bare skin. The report
+  says how much (`bending-covered`).
 
 ## 0.8.5 — 2026-12-23
 

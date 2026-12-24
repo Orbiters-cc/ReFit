@@ -752,8 +752,8 @@ namespace Orbiters.ReFit
         // ------------------------------------------------------------------
 
         /// <summary>
-        /// The size every body is fitted at: from hips to head and down a leg to the foot, or the height of a body without these
-        /// bones. The lengths of the fit (how far skin is looked for, the room kept over it, the reach of a push) are those of such
+        /// The size every body is fitted at: from hips to head and down a leg to the foot. A body without these bones may be a piece of
+        /// one (a head, hands): it keeps its size unless it is taller than a person. The lengths of the fit (how far skin is looked for, the room kept over it, the reach of a push) are those of such
         /// a body, so avatars of any size are fitted alike.
         /// </summary>
         internal const float PersonLength = 1.5f, PersonHeight = 2.1f;
@@ -762,12 +762,11 @@ namespace Orbiters.ReFit
         {
             var map = stage.targetHumanMap;
             float length = MeasureTorso(map) + MeasureLeg(map), person = PersonLength;
-            if (float.IsNaN(length))
+            if (!(length > .01f))
             {
-                length = BakedWorldBounds(stage.targetBody)?.size.y ?? 0f;
+                length = Mathf.Max(PersonHeight, BakedWorldBounds(stage.targetBody)?.size.y ?? 0f);
                 person = PersonHeight;
             }
-            if (length <= 1e-5f) { report.Warn("size-unmeasured", "Could not measure the target: fitted at its own size."); return; }
             stage.size = report.size = person / length;
             stage.stagingRoot.transform.localScale = Vector3.one * stage.size;
             report.Info("fit-size", $"Fitted at x{stage.size:0.###} of the target's size, that of a person.");

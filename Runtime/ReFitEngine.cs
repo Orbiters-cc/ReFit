@@ -340,6 +340,11 @@ namespace Orbiters.ReFit
             public string settingsIdentity;
             public string bindingSettingsIdentity;
             public BoneWeight[] newWeights;
+            /// <summary>Where the clothing lay (its groups' motions) when <see cref="newWeights"/> were made, and what was said about them.</summary>
+            public Vector3[] weighedAs;
+            public ReFitReport weightReport;
+            /// <summary>Per group, by how much it lies raised from where its weights are to be taken (see BendingCover); null: nowhere.</summary>
+            public Vector3[] raised;
             public ReFitWeightTransferDebugInfo weightDebug;
 
             // background progress
@@ -579,7 +584,7 @@ namespace Orbiters.ReFit
                     state.targetBasis.boneWeights != null && (state.replace || !stage.assetOnSourceAvatar))
                 {
                     if (!state.replace) state.assetBoneToNew = Enumerable.Range(0, state.asset.bones.Length).ToArray();
-                    state.wearer = DescribeWearer(stage, state.asset, state.targetBasis, state.assetBoneToNew);
+                    state.wearer = DescribeWearer(stage, state.asset, state.targetBasis, state.assetBoneToNew, NewBoneCount(state));
                 }
                 CaptureCoverageLayers(state, stage);
                 state.ownedTemplateMesh = stage.TakeAssetMesh();
@@ -1150,11 +1155,17 @@ namespace Orbiters.ReFit
                 };
                 fit.primaryGroupDeltas = state.clothFit.Fit(c.firstSnap, state.sourceTriRegionMasks, state.registration, targetBasis, state.targetBvh,
                     state.targetTriRegions, c.falloff, state.Report, t => state.backgroundProgress = 0.4f + 0.08f * t);
+                if (state.wantMesh)
+                {
+                    SetBackgroundProgress(state, 0.48f, "Bending the joints under the clothing");
+                    CoverBending(state, fit.primaryGroupDeltas);
+                }
             }
             else fit.primaryGroupDeltas = state.wantMesh ? new Vector3[asset.GroupCount] : state.targetSpaceBaseGroupDeltas;
 
             if (state.wantMesh)
             {
+                SetBackgroundProgress(state, 0.49f, "Laying the clothing over what is worn under it");
                 CoverLayers(state, fit.primaryGroupDeltas);
                 state.primaryLocalDeltas = ToLocalDeltas(state, fit.primaryGroupDeltas, true);
                 if (settings.recalculateNormalDeltas)
@@ -1327,9 +1338,11 @@ namespace Orbiters.ReFit
             }
             SetBackgroundProgress(state, 0.9f, "Transferring skin weights");
             state.wearer.index = state.targetBvh;
-            state.newWeights = WeightTransfer.Transfer(state.asset, fit.primaryGroupDeltas, state.wearer, state.assetBoneToNew,
-                state.replace ? state.newBindposes.Length : state.asset.bones.Length, state.settings.keepExtraBoneVertices, state.Report,
-                state.cancellationToken, out state.weightDebug);
+            var deltas = fit.primaryGroupDeltas;
+            if (state.raised != null) deltas = deltas.Select((d, g) => d - state.raised[g]).ToArray();
+            // Made already to look at the wearer bent, and nothing to weigh moved since.
+            if (state.weighedAs != null && !deltas.Where((d, g) => (d - state.weighedAs[g]).sqrMagnitude > 1e-12f).Any()) state.Report.messages.AddRange(state.weightReport.messages);
+            else state.newWeights = NewWeights(state, deltas, state.Report, out state.weightDebug);
         }
 
         // How far from the clothing a stage of a shape frame can look at the body, with room to spare: the bindings (twice

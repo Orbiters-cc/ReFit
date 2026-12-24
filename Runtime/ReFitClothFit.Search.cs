@@ -19,6 +19,8 @@ namespace Orbiters.ReFit
                 public float gap;
                 public int seed;
                 public byte over;
+                // Where the point was when its skin was last looked for.
+                public Vector3 at;
             }
 
             public readonly GapHit[] hits;
@@ -110,9 +112,12 @@ namespace Orbiters.ReFit
             {
                 if (batch.gaps[i] == float.NegativeInfinity) return;
                 ref var result = ref batch.hits[i];
-                result.over = 0;
                 ref var point = ref batch.points[i];
                 var p = batch.position[point.a] * point.bary.x + batch.position[point.b] * point.bary.y + batch.position[point.c] * point.bary.z;
+                // Far from its skin when last looked at, and not moved enough since to be near it.
+                if (result.over != 0 && result.gap - batch.gaps[i] - Nearby > 2.0 * ReFitSolverMath.Length(p - result.at)) return;
+                result.over = 0;
+                result.at = p;
                 var filter = new Filter { faces = batch.faces, direction = point.outward, minimum = .2f, masks = batch.masks, mask = point.mask };
                 // A seed only tightens the search radius. The full walk still resolves ties by triangle index.
                 BvhKernels.ClosestPoint(batch.body, p, SunkReach, ref filter, result.seed - 1, out var hit);
@@ -137,6 +142,8 @@ namespace Orbiters.ReFit
                 var expected = At(batch.basis, own);
                 var slid = batch.motion[i] - At(batch.wish, own);
                 var direction = ReFitSolverMath.Normalized(n);
+                // The fabric over it in the round before mostly still is.
+                if (batch.clear[i] && StillOver(batch, i, skin, n, direction) && Its(batch, i, batch.found[i], expected, slid)) return;
                 BvhKernels.Raycast(batch.fabric, skin + n * (batch.skinGaps[i] + Nearby), direction, CoverReach, true, true, ref filter, out var hit);
                 batch.clear[i] = Its(batch, i, hit, expected, slid);
                 if (batch.clear[i]) return;
@@ -144,11 +151,32 @@ namespace Orbiters.ReFit
                 if (!Its(batch, i, hit, expected, slid)) batch.found[i] = own;
             }
 
+            // Whether the way out of the skin still goes through the triangle found over it, by more than its gap.
+            private static bool StillOver(in Batch batch, int i, Vector3 skin, Vector3 n, Vector3 direction)
+            {
+                ref var over = ref batch.found[i];
+                Vector3 a = batch.position[over.a] - skin, b = batch.position[over.b] - skin, c = batch.position[over.c] - skin;
+                float u = ReFitSolverMath.Dot(direction, Vector3.Cross(b, c)), v = ReFitSolverMath.Dot(direction, Vector3.Cross(c, a)),
+                    w = ReFitSolverMath.Dot(direction, Vector3.Cross(a, b)), sum = u + v + w;
+                // Facing out, and well inside its edges.
+                if (!(sum > 1e-12f) || u < sum * .001f || v < sum * .001f || w < sum * .001f) return false;
+                var bary = new Vector3(u / sum, v / sum, w / sum);
+                float ahead = ReFitSolverMath.Dot(a, direction) * bary.x + ReFitSolverMath.Dot(b, direction) * bary.y + ReFitSolverMath.Dot(c, direction) * bary.z;
+                if (ahead < batch.skinGaps[i] + Nearby || ahead > CoverReach) return false;
+                if (ReFitSolverMath.Dot(ReFitSolverMath.Unit(Vector3.Cross(b - a, c - a)), n) < Facing) return false;
+                over.bary = bary;
+                return true;
+            }
+
             private static bool Its(in Batch batch, int i, in BvhHit hit, Vector3 expected, Vector3 slid)
             {
                 if (hit.Triangle < 0) return false;
                 int* t = batch.groupTriangles + 3 * hit.Triangle;
-                var cover = new Cover { a = t[0], b = t[1], c = t[2], bary = hit.Bary };
+                return Its(batch, i, new Cover { a = t[0], b = t[1], c = t[2], bary = hit.Bary }, expected, slid);
+            }
+
+            private static bool Its(in Batch batch, int i, Cover cover, Vector3 expected, Vector3 slid)
+            {
                 var made = At(batch.basis, cover);
                 float off = batch.off[i];
                 // Fabric raised out of skin the source lacks lies off by more the farther it gave way.

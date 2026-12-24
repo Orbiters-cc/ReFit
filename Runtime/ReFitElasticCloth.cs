@@ -122,7 +122,7 @@ namespace Orbiters.ReFit
 
             public Workspace(Vector3[] wish)
             {
-                work = new double[wish.Length * 24];
+                work = new double[wish.Length * ReFitElasticKernels.WorkPerGroup];
                 wishes = new double[wish.Length * 3];
                 for (int g = 0; g < wish.Length; g++)
                 {
@@ -178,136 +178,126 @@ namespace Orbiters.ReFit
         public static int SolveCompiled(Terms* s, double* u, double* wish, double* work, int most, double tolerance) =>
             Solve(s, u, wish, work, most, tolerance);
 
+        /// <summary>Doubles of room <see cref="Solve"/> needs per group: seven vectors, and the three columns of its block.</summary>
+        public const int WorkPerGroup = 4 * (7 + 3);
+
         /// <summary>
         /// Conjugate gradients preconditioned by each group's own 3x3 block (its contacts tie its axes), from u.
-        /// <paramref name="work"/>: six vectors of 3 per group, then six values per group.
         /// </summary>
         public static int Solve(Terms* s, double* u, double* wish, double* work, int most, double tolerance)
         {
-            int n = s->count, size = 3 * n;
-            double* r = work, z = work + size, p = work + 2 * size, q = work + 3 * size, b = work + 4 * size, l = work + 5 * size, inverse = work + 6 * size;
-            for (int g = 0; g < n; g++)
-                for (int k = 0; k < 3; k++) b[3 * g + k] = s->trust[g] * wish[3 * g + k];
+            // Four doubles per group, the last always 0: a whole register at a time.
+            int n = s->count;
+            double4* r = (double4*)work, z = r + n, p = z + n, q = p + n, b = q + n, l = b + n, x = l + n, inverse = x + n;
             for (int g = 0; g < n; g++)
             {
-                double* block = inverse + 6 * g;
-                block[0] = block[3] = block[5] = s->diagonal[g];
-                block[1] = block[2] = block[4] = 0;
+                b[g] = s->trust[g] * new double4(wish[3 * g], wish[3 * g + 1], wish[3 * g + 2], 0);
+                x[g] = new double4(u[3 * g], u[3 * g + 1], u[3 * g + 2], 0);
+                double d = s->diagonal[g];
+                inverse[3 * g] = new double4(d, 0, 0, 0);
+                inverse[3 * g + 1] = new double4(0, d, 0, 0);
+                inverse[3 * g + 2] = new double4(0, 0, d, 0);
             }
             for (int i = 0; i < s->contactCount; i++)
             {
                 var c = s->contacts[i];
                 double push = (double)c.weight * c.amount;
+                var normal = new double4(c.normal.x, c.normal.y, c.normal.z, 0);
                 for (int k = 0; k < 3; k++)
                 {
                     int g = k == 0 ? c.a : k == 1 ? c.b : c.c;
                     double w = k == 0 ? c.bary.x : k == 1 ? c.bary.y : c.bary.z;
                     if (w == 0) continue;
-                    double x = c.normal.x, y = c.normal.y, zz = c.normal.z;
-                    b[3 * g] += push * w * x; b[3 * g + 1] += push * w * y; b[3 * g + 2] += push * w * zz;
-                    double d = c.weight * w * w;
-                    double* block = inverse + 6 * g;
-                    block[0] += d * x * x; block[1] += d * x * y; block[2] += d * x * zz;
-                    block[3] += d * y * y; block[4] += d * y * zz; block[5] += d * zz * zz;
+                    b[g] += push * w * normal;
+                    var across = c.weight * w * w * normal;
+                    inverse[3 * g] += across * normal.x;
+                    inverse[3 * g + 1] += across * normal.y;
+                    inverse[3 * g + 2] += across * normal.z;
                 }
             }
-            for (int g = 0; g < n; g++) Invert(inverse + 6 * g);
+            for (int g = 0; g < n; g++) Invert(inverse + 3 * g);
 
-            Multiply(s, u, q, l);
-            double scale = 0, rz = 0;
+            Multiply(s, x, q, l);
+            double4 scales = default, products = default;
             for (int g = 0; g < n; g++)
             {
-                int k = 3 * g;
-                r[k] = b[k] - q[k]; r[k + 1] = b[k + 1] - q[k + 1]; r[k + 2] = b[k + 2] - q[k + 2];
-                Apply(inverse + 6 * g, b + k, z + k);
-                scale += b[k] * z[k] + b[k + 1] * z[k + 1] + b[k + 2] * z[k + 2];
-                Apply(inverse + 6 * g, r + k, z + k);
-                rz += r[k] * z[k] + r[k + 1] * z[k + 1] + r[k + 2] * z[k + 2];
-                p[k] = z[k]; p[k + 1] = z[k + 1]; p[k + 2] = z[k + 2];
+                r[g] = b[g] - q[g];
+                scales += b[g] * Apply(inverse + 3 * g, b[g]);
+                p[g] = z[g] = Apply(inverse + 3 * g, r[g]);
+                products += r[g] * z[g];
             }
-            double enough = tolerance * tolerance * scale;
+            double enough = tolerance * tolerance * math.csum(scales), rz = math.csum(products);
             int iteration = 0;
             for (; iteration < most && rz > enough; iteration++)
             {
-                Multiply(s, p, q, l);
-                double pq = 0;
-                for (int i = 0; i < size; i++) pq += p[i] * q[i];
+                double pq = Multiply(s, p, q, l);
                 if (!(pq > 0)) break;
-                double alpha = rz / pq, after = 0;
+                double alpha = rz / pq;
+                products = default;
                 for (int g = 0; g < n; g++)
                 {
-                    int k = 3 * g;
-                    u[k] += alpha * p[k]; u[k + 1] += alpha * p[k + 1]; u[k + 2] += alpha * p[k + 2];
-                    r[k] -= alpha * q[k]; r[k + 1] -= alpha * q[k + 1]; r[k + 2] -= alpha * q[k + 2];
-                    Apply(inverse + 6 * g, r + k, z + k);
-                    after += r[k] * z[k] + r[k + 1] * z[k + 1] + r[k + 2] * z[k + 2];
+                    x[g] += alpha * p[g];
+                    r[g] -= alpha * q[g];
+                    z[g] = Apply(inverse + 3 * g, r[g]);
+                    products += r[g] * z[g];
                 }
-                double beta = after / rz;
+                double after = math.csum(products), beta = after / rz;
                 rz = after;
-                for (int i = 0; i < size; i++) p[i] = z[i] + beta * p[i];
+                for (int g = 0; g < n; g++) p[g] = z[g] + beta * p[g];
             }
+            for (int g = 0; g < n; g++) { u[3 * g] = x[g].x; u[3 * g + 1] = x[g].y; u[3 * g + 2] = x[g].z; }
             return iteration;
         }
 
-        // output = A input; l: room for a vector.
-        private static void Multiply(Terms* s, double* input, double* output, double* l)
+        // output = A input; l: room for a vector. Returns input . output.
+        private static double Multiply(Terms* s, double4* input, double4* output, double4* l)
         {
-            // Fold the diagonal terms into the two stencil traversals. Each row accumulates
-            // three coordinates together, always in its original neighbour order.
-            var v = (double3*)input;
-            var temp = (double3*)l;
-            var result = (double3*)output;
+            // The diagonal terms are folded into the two passes over the neighbours.
             for (int g = 0; g < s->count; g++)
-                temp[g] = s->bending[g] * Laplacian(s, v, g) + s->stretch * v[g];
+                l[g] = s->bending[g] * Laplacian(s, input, g) + s->stretch * input[g];
             for (int g = 0; g < s->count; g++)
-                result[g] = Laplacian(s, temp, g) + s->trust[g] * v[g];
+                output[g] = Laplacian(s, l, g) + s->trust[g] * input[g];
             for (int i = 0; i < s->tieCount; i++)
             {
                 var t = s->ties[i];
                 double x = t.bary.x, y = t.bary.y, z = t.bary.z, w = t.strength;
-                double3 apart = w * (v[t.group] - x * v[t.a] - y * v[t.b] - z * v[t.c]);
-                result[t.group] += apart;
-                result[t.a] -= apart * x; result[t.b] -= apart * y; result[t.c] -= apart * z;
+                var apart = w * (input[t.group] - x * input[t.a] - y * input[t.b] - z * input[t.c]);
+                output[t.group] += apart;
+                output[t.a] -= apart * x; output[t.b] -= apart * y; output[t.c] -= apart * z;
             }
             for (int i = 0; i < s->contactCount; i++)
             {
                 var c = s->contacts[i];
-                double* a = input + 3 * c.a, b = input + 3 * c.b, d = input + 3 * c.c;
                 double x = c.bary.x, y = c.bary.y, z = c.bary.z;
-                double along = c.weight * (c.normal.x * (x * a[0] + y * b[0] + z * d[0]) + c.normal.y * (x * a[1] + y * b[1] + z * d[1]) +
-                                           c.normal.z * (x * a[2] + y * b[2] + z * d[2]));
-                double nx = along * c.normal.x, ny = along * c.normal.y, nz = along * c.normal.z;
-                double* oa = output + 3 * c.a, ob = output + 3 * c.b, od = output + 3 * c.c;
-                oa[0] += x * nx; oa[1] += x * ny; oa[2] += x * nz;
-                ob[0] += y * nx; ob[1] += y * ny; ob[2] += y * nz;
-                od[0] += z * nx; od[1] += z * ny; od[2] += z * nz;
+                var normal = new double4(c.normal.x, c.normal.y, c.normal.z, 0);
+                var along = c.weight * math.csum(normal * (x * input[c.a] + y * input[c.b] + z * input[c.c])) * normal;
+                output[c.a] += x * along; output[c.b] += y * along; output[c.c] += z * along;
             }
+            double4 products = default;
+            for (int g = 0; g < s->count; g++) products += input[g] * output[g];
+            return math.csum(products);
         }
 
-        private static double3 Laplacian(Terms* s, double3* input, int g)
+        private static double4 Laplacian(Terms* s, double4* input, int g)
         {
-            double3 sum = default;
+            double4 sum = default;
             int first = s->start[g], end = s->start[g + 1];
             for (int e = first; e < end; e++) sum += s->edge[e] * input[s->next[e]];
             return s->total[g] * input[g] - sum;
         }
 
-        // A symmetric positive 3x3 block (xx, xy, xz, yy, yz, zz) by its inverse.
-        private static void Invert(double* m)
+        // The columns of a symmetric positive 3x3 block by those of its inverse.
+        private static void Invert(double4* m)
         {
-            double a = m[0], b = m[1], c = m[2], d = m[3], e = m[4], f = m[5];
+            double a = m[0].x, b = m[0].y, c = m[0].z, d = m[1].y, e = m[1].z, f = m[2].z;
             double x = d * f - e * e, y = c * e - b * f, z = b * e - c * d;
             double scale = 1 / (a * x + b * y + c * z);
-            m[0] = x * scale; m[1] = y * scale; m[2] = z * scale;
-            m[3] = (a * f - c * c) * scale; m[4] = (b * c - a * e) * scale; m[5] = (a * d - b * b) * scale;
+            double yy = a * f - c * c, yz = b * c - a * e, zz = a * d - b * b;
+            m[0] = scale * new double4(x, y, z, 0);
+            m[1] = scale * new double4(y, yy, yz, 0);
+            m[2] = scale * new double4(z, yz, zz, 0);
         }
 
-        private static void Apply(double* m, double* v, double* into)
-        {
-            double x = v[0], y = v[1], z = v[2];
-            into[0] = m[0] * x + m[1] * y + m[2] * z;
-            into[1] = m[1] * x + m[3] * y + m[4] * z;
-            into[2] = m[2] * x + m[4] * y + m[5] * z;
-        }
+        private static double4 Apply(double4* m, double4 v) => m[0] * v.x + m[1] * v.y + m[2] * v.z;
     }
 }

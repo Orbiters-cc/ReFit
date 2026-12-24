@@ -566,6 +566,8 @@ namespace Orbiters.ReFit.Editor.Tests
                     var links = FollowAtRest(fixture);
                     foreach (string pose in new[] { "rest", "spread", "crouch", "bent" })
                     {
+                        // Spread and crouched, clothing not put on by My Avatar turns with its own rig, as it was always measured.
+                        bool follows = pose == "bent" || pose != "rest" && fixture.setup.placed;
                         yield return null;
                         var restore = Pose(pose, fixture);
                         try
@@ -576,7 +578,7 @@ namespace Orbiters.ReFit.Editor.Tests
                             var sourceBody = Bake(fixture.source, fixture.source.sharedMesh, fixture.source.bones, setup.wornShapes); owned.Add(sourceBody);
                             var original = Bake(fixture.clothing, fixture.clothing.sharedMesh, fixture.clothing.bones, none); owned.Add(original);
                             // The clothing as made turns with its own rig, over the body it was made for; refitted, it follows the avatar.
-                            if (pose != "rest") foreach (var link in links) link.Apply();
+                            if (follows) foreach (var link in links) link.Apply();
                             var fitted = Bake(fixture.clothing, comp.mesh, outputBones, Mirrored(comp, bodyWeights, null)); owned.Add(fitted);
                             var metrics = Measure(sourceBody, original, body, fitted, out string text);
                             metrics.under3mm = Under(body, fitted, out metrics.underWorstMm);
@@ -1129,13 +1131,23 @@ namespace Orbiters.ReFit.Editor.Tests
 
         // How the bones of clothing My Avatar put on follow the avatar's (the build's links), each held where it lies at rest,
         // parents first. Resized, its joints do not stand at the avatar's: turned there, thighs came through whole trousers that
-        // never do so in play. The other cases' own rigs turn as they are.
+        // never do so in play. The other cases have no links; their bones follow the avatar's of the same name.
         private static List<Orbiters.Toolkit.Editor.VRChat.Attachments.FollowLink> FollowAtRest(Fixture fixture)
         {
-            if (!fixture.setup.placed) return new List<Orbiters.Toolkit.Editor.VRChat.Attachments.FollowLink>();
             int Depth(Transform t) { int d = 0; for (; t != null; t = t.parent) d++; return d; }
-            return Orbiters.Toolkit.Editor.VRChat.Attachments.AttachmentFollow.Links(fixture.target.transform.root)
-                .Where(l => l.Follower != null && l.Target != null && l.Follower.IsChildOf(fixture.ClothingRoot)).OrderBy(l => Depth(l.Follower))
+            IEnumerable<Orbiters.Toolkit.Editor.VRChat.Attachments.FollowLink> all;
+            if (fixture.setup.placed) all = Orbiters.Toolkit.Editor.VRChat.Attachments.AttachmentFollow.Links(fixture.target.transform.root);
+            else
+            {
+                var bones = new Dictionary<HumanBodyBones, Transform>();
+                foreach (var t in fixture.target.transform.root.GetComponentsInChildren<Transform>(true))
+                    if (!t.IsChildOf(fixture.ClothingRoot) && BoneNames.TryInferHumanoid(t.name, out var bone)) bones.TryAdd(bone, t);
+                all = fixture.ClothingRoot.GetComponentsInChildren<Transform>(true).Select(t => new Orbiters.Toolkit.Editor.VRChat.Attachments.FollowLink
+                {
+                    Follower = t, Target = BoneNames.TryInferHumanoid(t.name, out var bone) && bones.TryGetValue(bone, out var on) ? on : null,
+                });
+            }
+            return all.Where(l => l.Follower != null && l.Target != null && l.Follower.IsChildOf(fixture.ClothingRoot)).OrderBy(l => Depth(l.Follower))
                 .Select(l => { l.Offset = Orbiters.Toolkit.Editor.VRChat.Attachments.AttachmentFollow.Current(l.Follower, l.Target); l.Scale = null; l.Blend = null; return l; })
                 .ToList();
         }

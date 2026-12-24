@@ -54,6 +54,9 @@ namespace Orbiters.ReFit.Editor.Tests
                     try
                     {
                         AssertTrue(stage != null && stage.assetInTargetSpace, $"{placement.label}: the nested clothing was not staged in its avatar's space.\n{FormatReport(report)}");
+                        // The stage as a whole is at a person's size.
+                        AssertTrue(Mathf.Abs(stage.stagingRoot.transform.localScale.x - stage.size) < 1e-6f, $"{placement.label}: the stage is not at the size it reports.");
+                        stage.stagingRoot.transform.localScale = Vector3.one;
                         AssertLessOrEqual(MaxWorldDistance(fixture.targetSpaceAccessory.renderer, stage.assetRenderer), 0.0001f,
                             $"{placement.label}: the staged clothing left its avatar.");
                         AssertLessOrEqual(MaxWorldDistance(fixture.target.renderer, stage.targetBody), 0.0001f,

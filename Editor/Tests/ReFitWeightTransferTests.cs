@@ -16,17 +16,17 @@ namespace Orbiters.ReFit.Editor.Tests
 
         private static float Thigh(float y, float knee, float blend = KneeBlend) => Mathf.Clamp01((y - knee) / blend * .5f + .5f);
 
-        private sealed class Leg : IDisposable
+        internal sealed class Leg : IDisposable
         {
             private readonly List<Mesh> meshes = new List<Mesh>();
             public readonly GameObject root = new GameObject("__ReFitWeights") { hideFlags = HideFlags.HideAndDontSave };
             private readonly SkinnedMeshRenderer body;
             private readonly float knee;
 
-            public Leg(float knee)
+            public Leg(float knee, float radius = LegRadius)
             {
                 this.knee = knee;
-                body = Skin("Body", root.transform, new[] { "Hips", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot" }, Tube(LegRadius, 0f, Hip, 81), y => Thigh(y, knee));
+                body = Skin("Body", root.transform, new[] { "Hips", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot" }, Tube(radius, 0f, Hip, 81), y => Thigh(y, knee));
             }
 
             /// <summary>A mesh on an armature of its own; <paramref name="thigh"/>: the thigh's share by height, the shin has the rest.</summary>
@@ -79,14 +79,15 @@ namespace Orbiters.ReFit.Editor.Tests
                 using (var made = new Leg(MadeForKnee)) return Refit(clothing, rebuilt, made);
             }
 
+            internal ReFitComputation Fit(SkinnedMeshRenderer clothing, Leg made, ReFitSettings settings) => new ReFitEngine().Run(new ReFitRequest
+            {
+                mode = ReFitMode.MeshToMesh, sourceAvatar = made.root, sourceBodyRenderer = made.body, targetAvatar = root, targetBodyRenderer = body,
+                assetRenderer = clothing, settings = settings
+            });
+
             private BoneWeight[] Refit(SkinnedMeshRenderer clothing, bool rebuilt, Leg made)
             {
-                var settings = new ReFitSettings { replaceArmature = rebuilt, savePrefab = false };
-                var result = new ReFitEngine().Run(new ReFitRequest
-                {
-                    mode = ReFitMode.MeshToMesh, sourceAvatar = made.root, sourceBodyRenderer = made.body, targetAvatar = root, targetBodyRenderer = body,
-                    assetRenderer = clothing, settings = settings
-                });
+                var result = Fit(clothing, made, new ReFitSettings { replaceArmature = rebuilt, savePrefab = false });
                 try
                 {
                     Assert.That(result.success, Is.True, string.Join("\n", result.report.messages));
@@ -110,7 +111,7 @@ namespace Orbiters.ReFit.Editor.Tests
         }
 
         // A tube around the leg, or the part of one within so many degrees of its front.
-        private static (Vector3[] vertices, int[] triangles) Tube(float radius, float bottom, float top, int rows, float halfAngle = 180f, int around = 48)
+        internal static (Vector3[] vertices, int[] triangles) Tube(float radius, float bottom, float top, int rows, float halfAngle = 180f, int around = 48)
         {
             bool closed = halfAngle >= 180f;
             int columns = closed ? around : around + 1;

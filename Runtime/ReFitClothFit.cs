@@ -228,11 +228,24 @@ namespace Orbiters.ReFit
             var sourceMain = source.MainSurface();
             var onTrunk = new bool[targetCount];
             var enclosed = Enclosed(target, targetIndex);
+            // The body's own skin well away from the clothing plays no part.
+            var nearest = Vector3.one * float.MaxValue;
+            var furthest = -nearest;
+            for (int g = 0; g < groupCount; g++)
+            {
+                nearest = Vector3.Min(nearest, Vector3.Min(start[g], authored[g]));
+                furthest = Vector3.Max(furthest, Vector3.Max(start[g], authored[g]));
+            }
+            bool Far(int t)
+            {
+                Vector3 p = target.worldVertices[t], before = nearest - p, past = p - furthest;
+                return main[t] && Mathf.Max(Mathf.Max(before.x, before.y), Mathf.Max(before.z, Mathf.Max(past.x, Mathf.Max(past.y, past.z)))) > GrownReach;
+            }
             using var authoredPin = authoredIndex.PinScope();
             var authoredRays = new CoverageRays(authoredPin.View, authoredSurface);
             Parallel.For(0, targetCount, t =>
             {
-                if (hidden != null && hidden[t]) return;
+                if (hidden != null && hidden[t] || Far(t)) return;
                 var p = target.worldVertices[t];
                 var n = target.worldNormals[t];
                 var facing = SurfaceRules.Facing(registered.FaceNormals, n, Facing);
@@ -269,7 +282,7 @@ namespace Orbiters.ReFit
             skinArea = SkinArea(target);
             var over = new List<int>();
             var thick = new bool[targetCount];
-            Parallel.For(0, targetCount, t => thick[t] = !enclosed[t] && Thick(target.worldVertices[t], target.worldNormals[t], target, targetIndex));
+            Parallel.For(0, targetCount, t => thick[t] = !enclosed[t] && !Far(t) && Thick(target.worldVertices[t], target.worldNormals[t], target, targetIndex));
             var parts = Parts(target, main, hidden, enclosed);
             var standing = SettleKnown(source, sourceMain, onTrunk, parts, thick, unmatched, covered, beside, counterpartPoint, counterpartNormal, authoredSurface, authoredIndex, over);
             if (!wrapping)
@@ -328,8 +341,11 @@ namespace Orbiters.ReFit
                 if (grown != null && grown[candidates[c]]) counterpartPoint[candidates[c]] = target.worldVertices[candidates[c]] - At(motions, skinCover[c]);
             if (!wrapping && !resting && tightness != ReFitSettings.AsMade) Tighten(target, targetIndex, falloff, motions);
             steps.Lap("elastic system");
+            var followed = resting ? null : Followed(motions);
+            steps.Lap("following the skin");
             report?.Info("cloth-fit-timing", "Setting up the drape: " + steps);
             if (resting) return null;
+            double[] begun = null;
             var fit = Draped(.4f, .9f);
             if (wrapping || resized) return Checked(fit);
             // 4. What still sticks out of it a little (the tips of short fur) goes under it too.
@@ -358,7 +374,7 @@ namespace Orbiters.ReFit
                 return fitted;
             }
 
-            Vector3[] Draped(float from, float to) => Drape(authored, motions, target, solidIndex, candidates, Array.ConvertAll(points, p => p.gap), skinGap,
+            Vector3[] Draped(float from, float to) => Drape(authored, motions, followed, ref begun, target, solidIndex, candidates, Array.ConvertAll(points, p => p.gap), skinGap,
                 Array.ConvertAll(points, p => p.lack + p.apart), skinLack, Array.ConvertAll(points, p => p.motion),
                 Array.ConvertAll(candidates, t => target.worldVertices[t] - counterpartPoint[t]), Array.ConvertAll(points, p => p.at), report, "the fit",
                 p => progress?.Invoke(from + (to - from) * p));
@@ -429,7 +445,8 @@ namespace Orbiters.ReFit
             var rooms = new float[shapeCandidates.Length];
             for (int c = 0; c < rooms.Length; c++)
                 rooms[c] = Mathf.Min(skinGap[c], ShapeRoom + ShapeShare * (shapeMotion[shapeCandidates[c]] - At(motions, skinCover[c])).magnitude);
-            var move = Drape(fitted, motions, body, solid, shapeCandidates, shapeGaps, rooms, shapeLack, skinLack,
+            double[] begun = null;
+            var move = Drape(fitted, motions, Followed(motions), ref begun, body, solid, shapeCandidates, shapeGaps, rooms, shapeLack, skinLack,
                 Array.ConvertAll(points, p => motions[p.a] * p.bary.x + motions[p.b] * p.bary.y + motions[p.c] * p.bary.z),
                 Array.ConvertAll(shapeCandidates, t => shapeMotion[t]), null, report, "'" + shapeName + "'", null);
             Limited(fitted, move, body, shapeCandidates, report, "'" + shapeName + "'");

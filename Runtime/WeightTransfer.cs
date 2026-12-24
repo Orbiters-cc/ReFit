@@ -18,7 +18,7 @@ namespace Orbiters.ReFit
     /// do bones the body has no equivalent of (skirt or hood physics), and pieces their creator moves as one (a button, a
     /// buckle), which move as the fabric they sit on.</para>
     /// </summary>
-    public static class WeightTransfer
+    public static unsafe class WeightTransfer
     {
         // How far off the skin fabric follows it fully, and from where it hangs loose: off a limb it does not go around, off the rest.
         private const float LimbWorn = .02f, LimbLoose = .06f, BodyWorn = .05f, BodyLoose = .1f;
@@ -29,7 +29,7 @@ namespace Orbiters.ReFit
         private const float Facing = .2f, FacingReach = 2f, FacingSlack = .02f, PoorTrust = .1f;
         private const float Reach = .5f;
         // Fabric with more than this share of its weight on a limb belongs to it, and skin with half of its own.
-        private const float FabricOnLimb = .1f, SkinOnLimb = .5f;
+        private const float FabricOnLimb = .1f, SkinOnLimb = .5f, LimbAlone = .9f, LimbMostly = .5f;
         // Fabric goes around a limb when no gap around the limb's bone is wider than this, over at least so many points.
         private const float WidestGap = 90f;
         private const int LeastAround = 8;
@@ -53,6 +53,8 @@ namespace Orbiters.ReFit
             public bool[] assetBoneIsExtra;
             /// <summary>The limbs' segments, joint to joint.</summary>
             public List<(BodyRegion limb, Vector3 from, Vector3 to)> segments;
+            /// <summary>The body with its joints bent.</summary>
+            public List<BendingCover.Bend> bends;
         }
 
         /// <param name="asset">The clothing as authored.</param>
@@ -100,11 +102,12 @@ namespace Orbiters.ReFit
                     ofItsLimb.Facing(faceNormals, asset.worldNormals[asset.groupRep[g]], Facing));
                 facing[g] = faced.Found;
                 hits[g] = faced.Found ? faced : nearest;
-                AddSkin(wearer, hits[g], (bone, weight) =>
+                var skin = Skin(wearer.body, hits[g]);
+                for (int k = 0; k < skin.Count; k++)
                 {
-                    int limb = (int)wearer.boneRegions[bone] - FirstLimb;
-                    if (limb >= 0 && limb < Limbs) limbShares[g * Limbs + limb] += weight;
-                });
+                    int limb = (int)wearer.boneRegions[skin.Bone(k)] - FirstLimb;
+                    if (limb >= 0 && limb < Limbs) limbShares[g * Limbs + limb] += skin.Weight(k);
+                }
             });
             cancellation.ThrowIfCancellationRequested();
             var around = GoesAround(wearer, positions, pieceOf, pieceCount, limbShares);
@@ -132,12 +135,13 @@ namespace Orbiters.ReFit
                 for (int limb = 0; limb < Limbs; limb++) if (around[pieceOf[g] * Limbs + limb]) wrapped += limbShares[g * Limbs + limb];
                 float worn = 1f - offBody * (1f - Mathf.Clamp01(wrapped));
                 var mix = new Influences();
-                AddSkin(wearer, hit, (bone, weight) =>
+                var skin = Skin(wearer.body, hit);
+                for (int k = 0; k < skin.Count; k++)
                 {
-                    int limb = (int)wearer.boneRegions[bone] - FirstLimb;
+                    int limb = (int)wearer.boneRegions[skin.Bone(k)] - FirstLimb;
                     bool open = limb >= 0 && limb < Limbs && !around[pieceOf[g] * Limbs + limb];
-                    mix.Add(wearer.boneToNew[bone], weight * worn * (open ? 1f - offLimb : 1f));
-                });
+                    mix.Add(wearer.boneToNew[skin.Bone(k)], skin.Weight(k) * worn * (open ? 1f - offLimb : 1f));
+                }
                 float kept = Mathf.Max(0f, 1f - mix.Total);
                 mix.Add(own[g], kept);
                 mix.Normalize();
@@ -147,7 +151,7 @@ namespace Orbiters.ReFit
             }, count => Interlocked.Add(ref loose, count));
             cancellation.ThrowIfCancellationRequested();
 
-            // Evened out, a bone at a time.
+            // Evened out, a few bones at a time.
             var used = new bool[newBoneCount];
             foreach (var influences in given) influences.Mark(used);
             var bones = new List<int>();
@@ -155,21 +159,37 @@ namespace Orbiters.ReFit
             var diffusion = new WeightDiffusion(positions, triangles, lengths, trust);
             var fields = new double[bones.Count][];
             int unconverged = 0;
-            Parallel.For(0, bones.Count, k =>
+            Parallel.For(0, (bones.Count + WeightDiffusion.AtOnce - 1) / WeightDiffusion.AtOnce, n =>
             {
-                var field = new double[groupCount];
-                for (int g = 0; g < groupCount; g++) field[g] = given[g][bones[k]];
-                if (!diffusion.Solve(field)) Interlocked.Increment(ref unconverged);
-                fields[k] = field;
+                int first = n * WeightDiffusion.AtOnce;
+                var some = new double[Mathf.Min(WeightDiffusion.AtOnce, bones.Count - first)][];
+                for (int k = 0; k < some.Length; k++)
+                {
+                    var field = fields[first + k] = some[k] = new double[groupCount];
+                    for (int g = 0; g < groupCount; g++) field[g] = given[g][bones[first + k]];
+                }
+                if (!diffusion.Solve(some)) Interlocked.Increment(ref unconverged);
             });
             cancellation.ThrowIfCancellationRequested();
 
             var final = new BoneWeight[groupCount];
             Parallel.For(0, groupCount, g =>
             {
+                int* on = stackalloc int[bones.Count];
+                float* by = stackalloc float[bones.Count];
+                int count = 0;
+                float total = 0f;
+                for (int k = 0; k < bones.Count; k++)
+                {
+                    float weight = (float)fields[k][g];
+                    if (weight <= 0f) continue;
+                    on[count] = bones[k];
+                    total += by[count++] = weight;
+                }
+                if (total <= 1e-6f) count = 0;
+                for (int k = 0; k < count; k++) by[k] /= total;
                 var sum = new Influences();
-                for (int k = 0; k < bones.Count; k++) sum.Add(bones[k], (float)fields[k][g]);
-                sum.Normalize();
+                sum.AddLargest(on, by, count);
                 if (extraShare[g] > 0f)
                 {
                     var mixed = new Influences();
@@ -264,7 +284,28 @@ namespace Orbiters.ReFit
             }
         }
 
-        private static int[] GroupTriangles(MeshSnapshot asset)
+        /// <summary>Per body triangle, the limb it moves mostly with (none: -1), and whether it is that limb's <paramref name="alone"/>.</summary>
+        internal static int[] LimbsOf(Wearer wearer, out bool[] alone)
+        {
+            var body = wearer.body;
+            var limbs = new int[body.triangles.Length / 3];
+            var wholly = alone = new bool[limbs.Length];
+            Parallel.For(0, limbs.Length, t =>
+            {
+                Span<float> shares = stackalloc float[Limbs];
+                for (int corner = 0; corner < 3; corner++) AddLimbs(shares, body.boneWeights[body.triangles[t * 3 + corner]], wearer.boneRegions);
+                limbs[t] = -1;
+                for (int limb = 0; limb < Limbs; limb++)
+                {
+                    if (shares[limb] <= 3f * LimbMostly) continue;
+                    limbs[t] = limb; wholly[t] = shares[limb] > 3f * LimbAlone;
+                }
+            });
+            return limbs;
+        }
+
+        /// <summary>The clothing's triangles over its welded groups, none that weld to a line.</summary>
+        internal static int[] GroupTriangles(MeshSnapshot asset)
         {
             var triangles = new List<int>(asset.triangles.Length);
             for (int t = 0; t + 2 < asset.triangles.Length; t += 3)
@@ -376,36 +417,47 @@ namespace Orbiters.ReFit
             return members.Count;
         }
 
-        // The skin's weights at a point of the body: each bone met and its weight.
-        private static void AddSkin(Wearer wearer, in MeshBvh.Hit hit, Action<int, float> add)
+        // The skin's weights at a point of the body: those of its triangle's corners, a bone of several of them more than once.
+        private static Influences Skin(MeshSnapshot body, in MeshBvh.Hit hit)
         {
-            var body = wearer.body;
+            var result = new Influences();
             for (int corner = 0; corner < 3; corner++)
             {
                 float share = hit.Bary[corner];
                 if (share <= 0f) continue;
                 var w = body.boneWeights[body.triangles[hit.TriangleOrNone * 3 + corner]];
-                if (w.weight0 > 0f) add(w.boneIndex0, w.weight0 * share);
-                if (w.weight1 > 0f) add(w.boneIndex1, w.weight1 * share);
-                if (w.weight2 > 0f) add(w.boneIndex2, w.weight2 * share);
-                if (w.weight3 > 0f) add(w.boneIndex3, w.weight3 * share);
+                result.Append(w.boneIndex0, w.weight0 * share);
+                result.Append(w.boneIndex1, w.weight1 * share);
+                result.Append(w.boneIndex2, w.weight2 * share);
+                result.Append(w.boneIndex3, w.weight3 * share);
             }
+            return result;
         }
 
         private static Influences SkinWeights(Wearer wearer, in MeshBvh.Hit hit)
         {
+            var skin = Skin(wearer.body, hit);
             var result = new Influences();
-            AddSkin(wearer, hit, (bone, weight) => result.Add(wearer.boneToNew[bone], weight));
+            for (int k = 0; k < skin.Count; k++) result.Add(wearer.boneToNew[skin.Bone(k)], skin.Weight(k));
             result.Normalize();
             return result;
         }
 
-        /// <summary>A point's bones and their weights: a few of hundreds, so only those are kept.</summary>
+        /// <summary>
+        /// A point's bones and their weights: a few of hundreds, so only those are kept, and in place: the threads weighing the
+        /// points would wait for each other to allocate. The most a point meets are the four of each corner of the skin's
+        /// triangle and its own four.
+        /// </summary>
         private struct Influences
         {
-            private int[] bones;
-            private float[] weights;
+            private const int Most = 16;
+            private fixed int bones[Most];
+            private fixed float weights[Most];
             private int count;
+
+            public int Count => count;
+            public int Bone(int k) => bones[k];
+            public float Weight(int k) => weights[k];
 
             public bool IsEmpty => Total <= 1e-6f;
 
@@ -457,8 +509,13 @@ namespace Orbiters.ReFit
             {
                 if (bone < 0 || weight <= 0f) return;
                 for (int k = 0; k < count; k++) if (bones[k] == bone) { weights[k] += weight; return; }
-                if (bones == null) { bones = new int[4]; weights = new float[4]; }
-                else if (count == bones.Length) { Array.Resize(ref bones, count * 2); Array.Resize(ref weights, count * 2); }
+                Append(bone, weight);
+            }
+
+            /// <summary>As <see cref="Add(int, float)"/>, a bone met before listed once more.</summary>
+            public void Append(int bone, float weight)
+            {
+                if (weight <= 0f) return;
                 bones[count] = bone;
                 weights[count++] = weight;
             }
@@ -488,22 +545,37 @@ namespace Orbiters.ReFit
                 return sum * .5f;
             }
 
-            private bool Before(int a, int b) => weights[a] != weights[b] ? weights[a] > weights[b] : bones[a] < bones[b];
+            /// <summary>The largest of a longer list, as many as leave room for a point's own four.</summary>
+            public void AddLargest(int* from, float* by, int length)
+            {
+                int* order = stackalloc int[Most - 4];
+                int kept = Largest(from, by, length, order, Most - 4);
+                for (int k = 0; k < kept; k++) Append(from[order[k]], by[order[k]]);
+            }
+
+            // The places of the largest weights, largest first; equal weights keep the lower bone first.
+            private static int Largest(int* bones, float* weights, int length, int* order, int most)
+            {
+                int kept = 0;
+                for (int k = 0; k < length; k++)
+                {
+                    int at = kept;
+                    while (at > 0 && Before(k, order[at - 1])) at--;
+                    if (at == most) continue;
+                    kept = Mathf.Min(most, kept + 1);
+                    for (int j = kept - 1; j > at; j--) order[j] = order[j - 1];
+                    order[at] = k;
+                }
+                return kept;
+                bool Before(int a, int b) => weights[a] != weights[b] ? weights[a] > weights[b] : bones[a] < bones[b];
+            }
 
             /// <summary>The four largest, adding up to 1; equal weights keep the lower bone first.</summary>
             public BoneWeight TopFour()
             {
-                Span<int> order = stackalloc int[4];
-                int kept = 0;
-                for (int k = 0; k < count; k++)
-                {
-                    int at = kept;
-                    while (at > 0 && Before(k, order[at - 1])) at--;
-                    if (at == 4) continue;
-                    kept = Mathf.Min(4, kept + 1);
-                    for (int j = kept - 1; j > at; j--) order[j] = order[j - 1];
-                    order[at] = k;
-                }
+                int* order = stackalloc int[4];
+                int kept;
+                fixed (int* on = bones) fixed (float* by = weights) kept = Largest(on, by, count, order, 4);
                 float total = 0f;
                 for (int k = 0; k < kept; k++) total += weights[order[k]];
                 var result = new BoneWeight();

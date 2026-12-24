@@ -25,7 +25,11 @@ in `MCBIntegrationService`, not repeated in commission UI code.
    followed shapes are fitted at zero and transferred. The target identity includes those. The editor service
    reads them from the clothing's own VRCFury toggles (the toggle turning the part on, its blendshape actions on the body
    or on every renderer) and Modular Avatar Shape Changers, without referencing either package; both bodies are
-   captured with them, and the target identity includes them. Scale the source side by body surface height; hips/head
+   captured with them, and the target identity includes them. The whole stage is scaled once so that its target is of a
+   person's size (`PoseNormalizer.PersonLength`: 1.5 m from hips to head and down a leg to the foot; a body without
+   these bones may be a piece of one, and is only brought down to 2.1 m if taller): every length in this document and in `ReFitSettings` is one on such a body, and a small or a tall avatar is
+   fitted as one of ordinary height, up to the scale. What a refit writes is in the clothing's or a bone's own space, which
+   the scale leaves alone; reports give lengths on the avatar (`ReFitReport.Metres`). Scale the source side by body surface height; hips/head
    and hand-span landmarks are fallbacks when body bounds are unavailable. Clothing in the target's space whose weighted
    bones stand on the source's bones of their name (within 1 cm on average) was lined up with the source as it stands, as
    My Avatar puts an outfit on the original base's armature over the avatar: the source keeps its size and place. Scaled
@@ -74,7 +78,7 @@ in `MCBIntegrationService`, not repeated in commission UI code.
 
 `ReFitClothFit` fits the clothing as one elastic surface. There is no other way: a refit between two bodies always lays them
 onto each other, clothing already on its body is left where it lies (`ReFitClothFit.Rest`) unless it is to cover that
-body or the shapes it shows, and shapes are draped by the same fit in either case.
+body or the shapes it shows, or to sit closer or looser (Tightness), and shapes are draped by the same fit in either case.
 
 - **Motion.** Each welded group takes the registered motion of the source skin around it: skin turned towards it, of a
   compatible region, within its distance to the skin plus 2.5 spreads (a spread is 1.5 cm or 0.3 of that distance,
@@ -108,6 +112,13 @@ body or the shapes it shows, and shapes are draped by the same fit in either cas
   wholly over the fabric or wholly under it, as the clothing was made over the source's (`PieceSkin`, `FollowSkin`): cut in
   two by it, tips came through on their own. Where it lies over, the fabric passes in the room there is above the body's own
   skin. The clothing's small details (a button, a drawstring) do not decide it.
+- **Tightness** (`ReFitSettings.tightness`, set by the window's Fit choice, My Avatar and MCB). At .5 nothing is changed: the room
+  as made. The fabric's wish is otherwise moved along the way out of its skin (`Tighten`): towards 1 it gives up a share of the
+  room it has over its least, r less 2 cm · (1 - e^(-.85 r / 2 cm)) at 1, so fabric with more room keeps more and what lay over other
+  fabric still does; towards 0 it takes 8 mm more, between two thighs no more than its share of the way across. The change is
+  evened out over the fabric, and fabric over no skin goes with the fabric around it, so hems, sleeves and folds keep their shape.
+  Made tighter, the contacts may also let it as near as the least room. Clothing on its own body is only fitted anew for it when it is not .5;
+  shapes added to clothing keep the room it has.
 - **Contacts.** Points of the fabric (groups and triangle centres) are held over the covered skin (clothing made for the body:
   over all its matched skin, as thin links and hems cover none of what they rest on), and covered skin under
   the fabric that covered it, by the room they had as made over any skin in the open (0.6 to 3 mm; less, or negative, where
@@ -241,6 +252,38 @@ bone information; clothing-only hood, string and other extra chains remain attac
 Missing downstream deformation bones are not imported wholesale. Leaf visualization helpers use the nearest
 appropriate target child (shin after thigh, wrist after forearm), with original-clothing fallback; helpers are
 not added to the renderer's deforming bone list.
+
+### Bent joints
+
+Weights alone do not keep the skin covered while a joint bends, so the fitted clothing is looked at on the bent wearer and moved
+**at rest** where skin shows (`BendingCover`, `ReFitEngine.CoverBending`). The wearer takes two poses from its humanoid joints
+(all joints far bent; legs apart with the arms forwards; half-bent joints and steps added time and nothing to see), the clothing
+follows with the weights it gets where it lies, and each triangle of skin that was covered at rest is looked at: bare when no
+fabric is met straight out of it and it is seen from at least three of nine directions past the body and the clothing. Skin
+pressed to other skin is not. Three things bare skin:
+
+- **A hollow the fabric spans.** Behind the knee of a digitigrade leg clothing hangs over a deep crease with centimetres of air.
+  Bent, the skin deep in it gets ahead of the fabric, whatever its weights. Skin of one limb alone with more than 8 mm of room,
+  beside a wall of the same limb (within 10 cm: a hollow; the front of loose shorts is none), with the fabric found beneath it
+  in the deepest pose, draws fabric less than 4 cm off in to 4 mm. Hems and waistbands (5 cm along the fabric) are not drawn:
+  they keep their line. Skin seen through the opening of a loose leg has no fabric beneath it, and is left.
+- **Limbs that pass through each other at rest.** Fabric between thick thighs lies inside the skin of both until they part. Skin
+  inside another limb (not inside fur of its own) with fabric up to 4 cm beneath it, bare in a pose, raises that fabric out of
+  its own limb, into the other; at a hem 6 mm at most.
+- **Skin that rounds under coarse fabric** (a seat over raised thighs) comes a millimetre or two through the middle of its
+  triangles: the fabric is raised there, 6 mm at most, but not at a corner that is through the skin at rest already.
+
+What the bare skin asks is a set of contacts on the same elastic clothing as the fit (reach 3 cm), so the fabric around gives
+way with it and a button or a lining comes along; the two legs of trousers touch too, but part in a pose, and are not held
+together. A corner of a wide triangle moves at most 1.3 times what is asked of it; what lay over the skin at rest stays over it.
+Two rounds of looking and moving; skin still bare asks sixteen times as strongly, and more rounds pull the fabric to and fro.
+Fabric drawn in then takes the weights of the skin it lies on, raised fabric keeps those of where it lay: out of its own limb it
+would take the other's. The report says how much was bare, moved and left (`bending-covered`). Clothing that is not fitted (on
+its own body) is not moved.
+
+It is kept cheap: the weights are made once when nothing is drawn in; only skin worn at rest is looked at; most of it is still
+under the triangle of fabric that covered it, which takes no search; a pose where nothing shows is done after one look; the bent
+surfaces reuse the trees of the ones at rest, refitted, the body's only when something may show.
 
 ### Skin weights
 
@@ -387,10 +430,6 @@ The deterministic runner combines synthetic cases, both authored FBXs and option
 Missing prerequisites are skips, not passes. The v2 inserted-joint result is compared vertex-by-vertex and
 shape-by-shape with v1 within 1 mm. Comparison to the separately authored result uses forward/reverse surface
 statistics and triangle-quality bounds. Neither test implies universal submillimeter authored accuracy.
-
-The fit's distances (room, reaches, the width of the bending) are those of a human in metres. On a model several times larger
-(the 5.2 m tall FBX test, its horn 80 cm high) clothing does not go around what stands out of it; the same model at human size
-is covered but for the last bit at the open hem.
 
 Inspect full debug hierarchies, target versus extra provenance, parent distances, leaf directions and per-bone
 influence totals/counts/bounds. Offscreen previews are necessary additional evidence, not replacements for

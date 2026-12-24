@@ -159,6 +159,71 @@ namespace Orbiters.ReFit.Editor.Tests
             Assert.That(frame.Max(d => d.z), Is.GreaterThan(.005f), "The shape moved the tent");
         }
 
+        // Body shapes that fold, crush and spike the skin under rings and loose hardware: each is given as well as it can be, and
+        // none of them costs the clothing its fit.
+        [Test]
+        public void AShapeThatRuinsClosedTubesDoesNotRefuseTheFit([Values(ReFitMode.Blendshape, ReFitMode.MeshAndBlendshape)] ReFitMode mode)
+        {
+            var avatar = new GameObject("Avatar").transform; avatar.SetParent(root.transform, false);
+            var body = Skinned(avatar, Bone(avatar, "Chest"), "Body", Grid(65, 0f, mode == ReFitMode.Blendshape ? 0f : 1f));
+            var skin = body.sharedMesh.vertices;
+            void Shape(string name, System.Func<Vector3, int, Vector3> move) => body.sharedMesh.AddBlendShapeFrame(name, 100f, skin.Select(move).ToArray(), null, null);
+            Shape("Folds", (p, _) => new Vector3(.03f * Mathf.Sin(p.y * 300f), 0f, .03f * Mathf.Sin(p.x * 400f)));
+            Shape("Crush", (p, _) => (new Vector3(0f, .45f, .02f) - p) * .98f);
+            Shape("Spikes", (p, i) => i % 97 == 0 ? new Vector3(0f, 0f, .4f) : Vector3.zero);
+            Shape("Mild", (p, _) => new Vector3(0f, 0f, .01f));
+            var garment = new GameObject("Harness").transform; garment.SetParent(avatar, false);
+            var cloth = Skinned(garment, Bone(garment, "Chest"), "Harness", Hardware());
+            var source = new GameObject("Source").transform; source.SetParent(root.transform, false);
+            var made = Skinned(source, Bone(source, "Chest"), "Body", Grid(33, 0f, 0f));
+            var shapes = new List<string> { "Folds", "Crush", "Spikes", "Mild" };
+
+            var comp = new ReFitEngine().Run(new ReFitRequest
+            {
+                mode = mode, assetRenderer = cloth, targetAvatar = avatar.gameObject, targetBodyRenderer = body, targetBlendshapes = shapes,
+                sourceAvatar = mode == ReFitMode.Blendshape ? null : source.gameObject, sourceBodyRenderer = mode == ReFitMode.Blendshape ? null : made,
+                settings = new ReFitSettings { replaceArmature = false, transferWeights = false, savePrefab = false, prefixTransferredShapes = false },
+            });
+            if (comp.mesh != null) owned.Add(comp.mesh);
+
+            Assert.That(comp.success, Is.True, string.Join("\n", comp.report.messages.Select(m => m.ToString())));
+            foreach (var shape in shapes)
+            {
+                var (_, frame, _, _, _, _) = Surface(comp.mesh, shape);
+                Assert.That(frame.All(d => float.IsFinite(d.x) && float.IsFinite(d.y) && float.IsFinite(d.z)), Is.True, shape + " has a place for every point");
+                Assert.That(frame.Max(d => d.magnitude), Is.LessThan(.6f), shape + " throws nothing off the body");
+                // The mild shape is not worse for the company it is in.
+                if (shape == "Mild") Assert.That(frame.Max(d => (d - new Vector3(0f, 0f, .01f)).magnitude), Is.LessThan(.002f), "A shape next to them is given as ever");
+            }
+        }
+
+        // A panel, five closed rings and two loose blocks a few mm over the grid, of long thin triangles.
+        private Mesh Hardware()
+        {
+            var panel = Grid(9, .006f, 1f);
+            var vertices = panel.vertices.ToList(); var triangles = panel.triangles.ToList();
+            const int around = 48, thick = 5;
+            for (int ring = 0; ring < 5; ring++)
+            {
+                int first = vertices.Count;
+                var at = new Vector3(-.08f + .04f * ring, .4f + .02f * ring, .035f);
+                for (int i = 0; i < around; i++) for (int k = 0; k < thick; k++)
+                {
+                    float a = Mathf.PI * 2f * i / around, b = Mathf.PI * 2f * k / thick;
+                    vertices.Add(at + new Vector3(Mathf.Cos(a) * (.03f + .002f * Mathf.Cos(b)), Mathf.Sin(a) * (.03f + .002f * Mathf.Cos(b)), .002f * Mathf.Sin(b)));
+                    int next = (i + 1) % around * thick, up = (k + 1) % thick;
+                    triangles.AddRange(new[] { first + i * thick + k, first + next + k, first + i * thick + up, first + next + k, first + next + up, first + i * thick + up });
+                }
+            }
+            for (int block = 0; block < 2; block++)
+            {
+                int first = vertices.Count;
+                for (int i = 0; i < 8; i++) vertices.Add(new Vector3(-.05f + .1f * block + ((i & 1) != 0 ? .02f : 0f), .55f + ((i & 2) != 0 ? .0003f : 0f), .01f + ((i & 4) != 0 ? .003f : 0f)));
+                triangles.AddRange(new[] { 0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5 }.Select(i => first + i));
+            }
+            return Finish(new Mesh { name = "Hardware", vertices = vertices.ToArray(), triangles = triangles.ToArray() }, false);
+        }
+
         private ReFitComputation Run(GameObject avatar, SkinnedMeshRenderer cloth, SkinnedMeshRenderer body, Dictionary<string, float> made)
         {
             var comp = new ReFitEngine().Run(new ReFitRequest

@@ -27,7 +27,8 @@ tips come through), `classy-chain` (rest 4279 to 6359, inside the neck fluff as 
 Clock, 7 cases, two timed runs each way in one turn, faster run of each: onesie 15.1 to 7.3 s, fashion-ultipaw-vest 14.7 to 8.7,
 suit-vest 10.1 to 7.2, fishing-ultirex-shorts 7.5 to 5.6, comfy-sweater 2.3 to 2.0, comfy-tanktop 1.6 to 1.4, latex-catsuit 2.7 to
 2.7. Other programs took 16 to 45 % of the processor, over the harness's limit in all runs but one, so these are indications. The
-set-up runs on all cores: the processor time measured was up on most cases (onesie 8.8 to 16.1 s, sweater 3.0 to 5.0).
+set-up runs on all cores: the processor time measured was up on 4 cases (suit-vest 1.9 to 24.0 s, onesie 8.8 to 16.1, sweater 3.0
+to 5.0, tanktop 2.1 to 3.9) and down on 3 (vest 19.6 to 14.4, shorts 14.0 to 12.0, catsuit 4.5 to 3.8).
 
 Checks: 81 of 85 editor tests; the 4 failures need Unity's own runner (log scope). Of the deterministic suite 7 fail. Failing with the
 old path too: the inserted joint (0.0012, limit 0.001; old 0.04), the window run (log scope), the dense peaks (3.4 mm; old stopped

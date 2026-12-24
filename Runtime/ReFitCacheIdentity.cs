@@ -25,9 +25,9 @@ namespace Orbiters.ReFit
         /// elastic surface with contacts, resized clothing around its own body first, clothing covering its own body fitted the same way;
         /// 21: that fit from coarse to fine, parts of the body wholly over or under the fabric, shapes draped by it always, the earlier
         /// passes and their settings gone; 24: a body shape leaves the fabric its room by how far the skin moves past it; 25: short
-        /// tips still through the first drape go under a second).
+        /// tips still through the first drape go under a second; 26: the skin weights are those of the skin under the clothing as fitted).
         /// </summary>
-        public const int Revision = 25;
+        public const int Revision = 26;
 
         public static string Renderer(SkinnedMeshRenderer renderer, bool includeShapes)
         {

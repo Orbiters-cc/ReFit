@@ -1,5 +1,39 @@
 # Validation Records
 
+## Unreleased: Skin Weights Are Those of the Skin Under the Clothing (revision 24)
+
+38 regression cases, before → after. Crouch and spread: clothing points over 3 mm in the body. motionAdded: covered skin
+vertices that come through in the motion check and do not at rest.
+
+| garment | crouch3mm | crouchWorstMm | spread3mm | motionAdded | weightTears |
+|---|---|---|---|---|---|
+| fashion-ultipaw-pants | 1180 → 1068 | 70.2 → 26.6 | 0 → 0 | 3181 → 1374 | 170 → 27 |
+| lamiho-ultipaw-pants | 354 → 173 | 51.4 → 29.4 | 2 → 2 | 4073 → 1313 | 0 → 21 |
+| lamiho-ultipaw-thighhighs | 140 → 83 | 35.9 → 30.7 | 0 → 0 | 1321 → 953 | 0 → 20 |
+| fishing-ultipaw-shorts | 1525 → 328 | 81.8 → 47.2 | 175 → 10 | 3932 → 993 | 6 → 5 |
+| fashion-ultipaw-jacket | 453 → 333 | 81.0 → 48.3 | 1 → 1 | 4479 → 3772 | 253 → 76 |
+| fashion-ultipaw-vest | 242 → 172 | 71.2 → 12.3 | 0 → 0 | 4250 → 3320 | 279 → 117 |
+| onesie | 3287 → 2147 | 99.5 → 41.4 | 1617 → 1474 | 4184 → 2131 | 124 → 336 |
+| fishing-ultinova-shorts | 785 → 447 | 38.0 → 49.9 | 95 → 262 | 4124 → 2403 | 6 → 11 |
+| lamiho-ultinova-pants | 154 → 131 | 45.3 → 23.7 | 86 → 69 | 3054 → 2127 | 0 → 4 |
+
+All cases but the suits: crouch 21331 → 17010 (in the skin the fabric lies on: 10309 → 5513), spread 12848 → 12846 (1739 →
+1308), motionAdded 95144 → 77803, weightTears 2571 → 2244.
+
+- The clothing as fitted at rest is the same to .01 mm, except the four jackets fitted over another garment (mean .01 to .09
+  mm, 9.5 mm at most): the garment under them bends otherwise in the pose they are fitted in.
+- Up: fishing-ultinova-shorts, classy-pants and comfy-sweats when spread or crouched, against the other thigh or the calf (in
+  their own skin they go down), and the tears of the onesie, the catsuit, the sleeve top and the Ultinova shirt, where
+  triangles of 2 to 4 cm span the skin's own changes. rex-jacket's motionAdded: 7359 → 8157.
+- The poses turn legs only: for sleeves there is the motion check, no picture.
+- The poses now move clothing My Avatar put on by the outfit's links. Turned about its own joints, 8 cm from the avatar's,
+  fashion-ultipaw-pants read 5340 points in crouch where 1180 are: older crouch and spread numbers of such cases do not compare.
+- The weight step, two runs each, before → after: classy-chain 196-231 → 217-230 ms, classy-pants 67-130 → 92-146, comfy-sweater
+  58-61 → 66-76, hoodie 20-33 → 33-38, onesie 326-952 → 280-299, rex-jacket (18305 vertices) 320-397 → 390-501. Clothing that
+  keeps its armature did without this step and now takes .01 to .6 s for it.
+- Remaining: fabric that rests inside the body shows it when the body opens (the inner thighs of the Ultinova, which pass
+  through each other at rest), and the onesie's band over the knees.
+
 ## Unreleased: The Cloth Fit Is One Elastic Solve (revision 25)
 
 One constrained elastic solve (DESIGN.md) fits the clothing, its layers and every shape. The push and smooth passes, the cover over a

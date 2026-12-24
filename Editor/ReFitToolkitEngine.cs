@@ -35,7 +35,7 @@ namespace Orbiters.ReFit.Editor
         /// <summary>The request a Toolkit job becomes: the armature is kept, shapes keep the body's names, no prefab.</summary>
         internal static ReFitRequest Request(RefitJob job)
         {
-            var settings = new ReFitSettings { replaceArmature = false, transferWeights = false, prefixTransferredShapes = false, savePrefab = false };
+            var settings = new ReFitSettings { replaceArmature = false, prefixTransferredShapes = false, savePrefab = false };
             // A fit asks for the coverage itself; shapes added to a fit made with it keep it, read from the fit's own data.
             settings.coverDifferentBaseBody = job.Mode == RefitMode.Fit && job.CoverDifferentBaseBody;
             settings.madeForAnotherBody = settings.coverDifferentBaseBody && job.MadeForAnotherBody;

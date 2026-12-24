@@ -37,6 +37,8 @@ namespace Orbiters.ReFit
         public Transform assetStageRoot;
         /// <summary>Nested target-space asset copy inside <see cref="targetRoot"/> that must be ignored for target skeleton/body indexing.</summary>
         public Transform targetExcludedAssetRoot;
+        /// <summary>The clothing's own copy within the staged target when it is worn there: its bones are not the avatar's.</summary>
+        public Transform wornAssetCopy;
         /// <summary>Body shapes the asset sets while worn (see <see cref="ReFitRequest.wornBodyShapes"/>).</summary>
         internal Dictionary<string, float> wornBodyShapes;
         /// <summary>True when the asset renderer is part of the source avatar hierarchy (shares its armature).</summary>
@@ -594,7 +596,7 @@ namespace Orbiters.ReFit
         {
             if (request?.targetAvatar == null || stage?.targetRoot == null || realAssetRoot == null)
                 return;
-            if (!stage.assetInTargetSpace || !realAssetRoot.IsChildOf(request.targetAvatar.transform))
+            if (!realAssetRoot.IsChildOf(request.targetAvatar.transform))
                 return;
 
             var path = ReFitUtility.IndexPath(realAssetRoot, request.targetAvatar.transform);
@@ -602,6 +604,8 @@ namespace Orbiters.ReFit
             if (targetCopy == null || targetCopy == stage.targetRoot.transform)
                 return;
 
+            stage.wornAssetCopy = targetCopy;
+            if (!stage.assetInTargetSpace) return;
             stage.targetExcludedAssetRoot = targetCopy;
             report.Info("target-asset-copy-excluded",
                 $"Keeping the target-space asset copy '{realAssetRoot.name}' in the staged target for stable paths, but excluding it from target skeleton/body indexing.");

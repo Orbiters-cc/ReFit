@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Orbiters.Toolkit.Armature;
 using UnityEngine;
 
@@ -85,6 +86,87 @@ namespace Orbiters.ReFit
         // A clothing bone stands on its target bone within this distance and turn.
         private const float SameSkeletonDistance = 0.002f, SameSkeletonDegrees = 2f;
 
+        // The bones the clothing is weighted to.
+        private static bool[] WeightedBones(MeshSnapshot asset)
+        {
+            var weighted = new bool[asset.bones != null ? asset.bones.Length : 0];
+            void Mark(int bone, float weight) { if (weight > 0f && bone >= 0 && bone < weighted.Length) weighted[bone] = true; }
+            if (asset.boneWeights != null)
+                foreach (var w in asset.boneWeights)
+                {
+                    Mark(w.boneIndex0, w.weight0);
+                    Mark(w.boneIndex1, w.weight1);
+                    Mark(w.boneIndex2, w.weight2);
+                    Mark(w.boneIndex3, w.weight3);
+                }
+            return weighted;
+        }
+
+        // A clothing bone's bone on the target: the one of its name, else of its humanoid role, else null (a bone of the clothing only).
+        private static Func<Transform, Transform> Counterparts(NormalizedStage stage)
+        {
+            var targetRoot = stage.targetRoot.transform;
+            var byName = HumanoidBoneMapper.BuildNameIndex(targetRoot, stage.wornAssetCopy);
+            var byRole = HumanoidBoneMapper.BuildHumanoidBoneIndex(targetRoot, stage.targetHumanMap, stage.wornAssetCopy);
+            var counterpart = new Dictionary<Transform, Transform>();
+            return bone =>
+            {
+                if (bone == null) return null;
+                if (counterpart.TryGetValue(bone, out var known)) return known;
+                Transform found = null;
+                if (byName.TryGetValue(BoneNames.Normalize(bone.name), out var named)) found = named;
+                else if (BoneNames.TryInferHumanoid(bone.name, out var role) && HumanoidBoneMapper.TryGetHumanoidEquivalent(byRole, role, out var byHuman))
+                    found = byHuman;
+                counterpart[bone] = found;
+                return found;
+            };
+        }
+
+        /// <summary>
+        /// The body as the clothing's weights read it. Each of its bones moves as the clothing's bone that stands for it does (the
+        /// one of its name or humanoid role: the clothing's bones follow the avatar's through the outfit's links, whether it keeps
+        /// its armature or gets one of the target's bones), or its nearest ancestor's. Only bones the clothing is weighted to stand
+        /// for one: an armature exported whole lists the base's fluff, tail and ear bones too, and the body's weights on them would
+        /// make the clothing swing with their physics. Null when none does.
+        /// </summary>
+        /// <param name="assetBoneToNew">The clothing's bones in the bone list the weights are for.</param>
+        private static WeightTransfer.Wearer DescribeWearer(NormalizedStage stage, MeshSnapshot asset, MeshSnapshot targetBody, int[] assetBoneToNew)
+        {
+            var onTarget = Counterparts(stage);
+            var standsFor = asset.bones.Select(bone => onTarget(bone) ??
+                (bone != null && stage.assetBoneToSource.TryGetValue(bone, out var source) ? onTarget(source) : null)).ToArray();
+            var weighted = WeightedBones(asset);
+            var bearer = new Dictionary<Transform, int>();
+            for (int k = 0; k < standsFor.Length; k++)
+                // Of two clothing bones on one of the body's, the upper one carries the other.
+                if (standsFor[k] != null && weighted[k] && assetBoneToNew[k] >= 0 &&
+                    (!bearer.TryGetValue(standsFor[k], out int other) || asset.bones[other].IsChildOf(asset.bones[k]))) bearer[standsFor[k]] = k;
+            if (bearer.Count == 0) return null;
+            int Depth(Transform t) { int d = 0; for (; t != null; t = t.parent) d++; return d; }
+            var represented = bearer.ToDictionary(pair => pair.Key, pair => assetBoneToNew[pair.Value]);
+            int top = bearer.OrderBy(pair => Depth(pair.Key)).ThenBy(pair => pair.Value).First().Value;
+
+            var regions = HumanoidBoneMapper.ClassifyBones(stage.targetRoot, stage.targetHumanMap, true);
+            BodyRegion RegionOf(Transform bone) => bone != null && regions.TryGetValue(bone, out var region) ? region : BodyRegion.Unknown;
+            var shared = new HashSet<int>(represented.Values);
+            var wearer = new WeightTransfer.Wearer
+            {
+                body = targetBody, boneToNew = BuildBodyBoneRemap(targetBody.bones, represented, assetBoneToNew[top]),
+                boneRegions = Array.ConvertAll(targetBody.bones, RegionOf), assetBoneRegions = Array.ConvertAll(standsFor, RegionOf),
+                assetBoneIsExtra = standsFor.Select((bone, k) => bone == null && !shared.Contains(assetBoneToNew[k])).ToArray(),
+                segments = new List<(BodyRegion, Vector3, Vector3)>()
+            };
+            foreach (var (bone, child) in RetargetSegments)
+            {
+                var region = HumanoidBoneMapper.RegionOf(bone);
+                if (region < BodyRegion.LeftArm || bone == HumanBodyBones.LeftShoulder || bone == HumanBodyBones.RightShoulder ||
+                    !stage.targetHumanMap.TryGetValue(bone, out var from) || from == null ||
+                    !stage.targetHumanMap.TryGetValue(child, out var to) || to == null) continue;
+                wearer.segments.Add((region, from.position, to.position));
+            }
+            return wearer;
+        }
+
         /// <summary>
         /// The clothing's armature already is the target's skeleton, as the clothing is worn: every bone its mesh is weighted
         /// to stands on the target bone of the same name (or humanoid role), turned the same way, except bones of the clothing
@@ -96,29 +178,8 @@ namespace Orbiters.ReFit
         {
             matched = 0;
             if (asset.bones == null || asset.boneWeights == null || stage.targetRoot == null) return false;
-            var weighted = new bool[asset.bones.Length];
-            foreach (var w in asset.boneWeights)
-            {
-                if (w.weight0 > 0f && w.boneIndex0 < weighted.Length) weighted[w.boneIndex0] = true;
-                if (w.weight1 > 0f && w.boneIndex1 < weighted.Length) weighted[w.boneIndex1] = true;
-                if (w.weight2 > 0f && w.boneIndex2 < weighted.Length) weighted[w.boneIndex2] = true;
-                if (w.weight3 > 0f && w.boneIndex3 < weighted.Length) weighted[w.boneIndex3] = true;
-            }
-            var targetRoot = stage.targetRoot.transform;
-            var byName = HumanoidBoneMapper.BuildNameIndex(targetRoot, stage.targetExcludedAssetRoot);
-            var byRole = HumanoidBoneMapper.BuildHumanoidBoneIndex(targetRoot, stage.targetHumanMap, stage.targetExcludedAssetRoot);
-            var counterpart = new Dictionary<Transform, Transform>();
-            Transform Counterpart(Transform bone)
-            {
-                if (bone == null) return null;
-                if (counterpart.TryGetValue(bone, out var known)) return known;
-                Transform found = null;
-                if (byName.TryGetValue(BoneNames.Normalize(bone.name), out var named)) found = named;
-                else if (BoneNames.TryInferHumanoid(bone.name, out var role) && HumanoidBoneMapper.TryGetHumanoidEquivalent(byRole, role, out var byHuman))
-                    found = byHuman;
-                counterpart[bone] = found;
-                return found;
-            }
+            var weighted = WeightedBones(asset);
+            var Counterpart = Counterparts(stage);
             for (int k = 0; k < weighted.Length; k++)
             {
                 var bone = asset.bones[k];
@@ -140,18 +201,11 @@ namespace Orbiters.ReFit
             return matched > 0;
         }
 
-        private static bool BuildBonePlan(NormalizedStage stage, MeshSnapshot asset, MeshSnapshot targetBody,
-            MeshSnapshot sourceBody, ReFitComputation comp, Dictionary<Transform, BodyRegion> sourceRegions,
-            Dictionary<Transform, BodyRegion> targetRegions, ReFitReport report,
-            out Matrix4x4[] bindposes, out int[] bodyBoneToNewOut, out int[] sourceBoneToNewOut, out int[] assetBoneToNewOut,
-            out bool[] assetBoneIsExtraOut, out BodyRegion[] newBoneRegionsOut)
+        private static bool BuildBonePlan(NormalizedStage stage, MeshSnapshot asset,
+            ReFitComputation comp, ReFitReport report, out Matrix4x4[] bindposes, out int[] assetBoneToNewOut)
         {
             bindposes = null;
-            bodyBoneToNewOut = null;
-            sourceBoneToNewOut = null;
             assetBoneToNewOut = null;
-            assetBoneIsExtraOut = null;
-            newBoneRegionsOut = null;
 
             var targetRoot = stage.targetRoot.transform;
             var targetNameIndex = HumanoidBoneMapper.BuildNameIndex(targetRoot, stage.targetExcludedAssetRoot);
@@ -160,7 +214,6 @@ namespace Orbiters.ReFit
 
             var stageBones = new List<Transform>();
             var refs = new List<ReFitBoneRef>();
-            var newBoneRegions = new List<BodyRegion>();
             var indexOf = new Dictionary<Transform, int>();
             var keptSet = new HashSet<Transform>();
             var originalAssetBonesByNew = new Dictionary<int, List<Transform>>();
@@ -176,7 +229,6 @@ namespace Orbiters.ReFit
                 stageBones.Add(t);
                 indexOf[t] = idx;
                 refs.Add(new ReFitBoneRef { origin = ReFitBoneOrigin.Target, name = t.name, path = ReFitUtility.IndexPath(t, targetRoot) });
-                newBoneRegions.Add(RegionOf(t, targetRegions));
                 return idx;
             }
 
@@ -289,7 +341,6 @@ namespace Orbiters.ReFit
             // 2) resolve every asset bone
             int assetBoneCount = asset.bones != null ? asset.bones.Length : 0;
             var assetBoneToNew = new int[assetBoneCount];
-            var assetBoneIsExtra = new bool[assetBoneCount];
             int mappedCount = 0, keptCount = 0;
             var keptOriginRoot = stage.assetOnSourceAvatar ? stage.sourceRoot.transform : stage.assetStageRoot;
             var keptOrigin = stage.assetOnSourceAvatar ? ReFitBoneOrigin.SourceAvatar : ReFitBoneOrigin.Asset;
@@ -310,7 +361,6 @@ namespace Orbiters.ReFit
                     if (indexOf.TryGetValue(bone, out int existing))
                     {
                         assetBoneToNew[k] = existing;
-                        assetBoneIsExtra[k] = true;
                         AddOriginalAssetBone(existing, bone);
                         continue;
                     }
@@ -318,10 +368,8 @@ namespace Orbiters.ReFit
                     stageBones.Add(bone);
                     indexOf[bone] = idx;
                     refs.Add(new ReFitBoneRef { origin = keptOrigin, name = bone.name, path = ReFitUtility.IndexPath(bone, keptOriginRoot) });
-                    newBoneRegions.Add(RegionOfKeptBone(bone, stage, sourceRegions));
                     keptSet.Add(bone);
                     assetBoneToNew[k] = idx;
-                    assetBoneIsExtra[k] = true;
                     AddOriginalAssetBone(idx, bone);
                     keptCount++;
                 }
@@ -376,42 +424,7 @@ namespace Orbiters.ReFit
             if (comp.rootBoneIndex < 0 && stageBones.Count > 0)
                 comp.rootBoneIndex = 0;
 
-            // 5) target body weights are projected onto the hoodie-represented bone set. Target bones that
-            // do not have a hoodie equivalent are remapped to the nearest represented ancestor, so the output
-            // armature does not grow lower legs/fingers/etc. just because the target avatar has them.
-            // Only bones the clothing is weighted to count: an armature exported whole lists the base's fluff, tail and ear
-            // bones too, and the body's weights on them would make the clothing swing with their physics.
-            var weighted = new HashSet<int>();
-            if (asset.boneWeights != null)
-                foreach (var w in asset.boneWeights)
-                {
-                    if (w.weight0 > 0f) weighted.Add(w.boneIndex0);
-                    if (w.weight1 > 0f) weighted.Add(w.boneIndex1);
-                    if (w.weight2 > 0f) weighted.Add(w.boneIndex2);
-                    if (w.weight3 > 0f) weighted.Add(w.boneIndex3);
-                }
-            var represented = new Dictionary<Transform, int>();
-            foreach (var pair in indexOf)
-            {
-                bool clothing = false;
-                for (int k = 0; k < assetBoneToNew.Length && !clothing; k++)
-                    clothing = assetBoneToNew[k] == pair.Value && weighted.Contains(k);
-                if (clothing || pair.Value == comp.rootBoneIndex) represented[pair.Key] = pair.Value;
-            }
-            var bodyBoneToNew = BuildBodyBoneRemap(targetBody.bones, represented, comp.rootBoneIndex);
-            // The source body's bones through their target equivalents (by name or humanoid role), so both bodies'
-            // weights compare in the new bone list. A source bone without one counts as its nearest resolved ancestor.
-            var sourceBones = sourceBody != null && sourceBody.bones != null ? sourceBody.bones : Array.Empty<Transform>();
-            var sourceAsTarget = new Transform[sourceBones.Length];
-            for (int i = 0; i < sourceBones.Length; i++)
-                for (var bone = sourceBones[i]; bone != null && sourceAsTarget[i] == null; bone = bone.parent)
-                {
-                    sourceAsTarget[i] = ResolveDirect(bone);
-                    if (bone == stage.sourceRoot.transform) break;
-                }
-            var sourceBoneToNew = BuildBodyBoneRemap(sourceAsTarget, represented, comp.rootBoneIndex);
-
-            // 6) bindposes captured in the staged pose, relative to the staged asset renderer
+            // 5) bindposes captured in the staged pose, relative to the staged asset renderer
             var rendererL2W = stage.assetRenderer.transform.localToWorldMatrix;
             bindposes = new Matrix4x4[stageBones.Count];
             for (int i = 0; i < stageBones.Count; i++)
@@ -421,30 +434,8 @@ namespace Orbiters.ReFit
             comp.assetBoneToNewBoneIndices = assetBoneToNew;
             comp.keptPlacements = placements.ToArray();
             comp.leafTailHints = BuildLeafTailHints(stageBones, originalAssetBonesByNew, assetBoneSet);
-            bodyBoneToNewOut = bodyBoneToNew;
-            sourceBoneToNewOut = sourceBoneToNew;
             assetBoneToNewOut = assetBoneToNew;
-            assetBoneIsExtraOut = assetBoneIsExtra;
-            newBoneRegionsOut = newBoneRegions.ToArray();
             return true;
-        }
-
-        private static BodyRegion RegionOf(Transform bone, Dictionary<Transform, BodyRegion> regions)
-        {
-            if (bone != null && regions != null && regions.TryGetValue(bone, out var region))
-                return region;
-            return BodyRegion.Unknown;
-        }
-
-        private static BodyRegion RegionOfKeptBone(Transform bone, NormalizedStage stage,
-            Dictionary<Transform, BodyRegion> sourceRegions)
-        {
-            if (bone == null) return BodyRegion.Unknown;
-            if (stage.assetOnSourceAvatar)
-                return RegionOf(bone, sourceRegions);
-            if (stage.assetBoneToSource != null && stage.assetBoneToSource.TryGetValue(bone, out var source) && source != null)
-                return RegionOf(source, sourceRegions);
-            return BodyRegion.Unknown;
         }
 
         private static ReFitLeafTailHint[] BuildLeafTailHints(List<Transform> stageBones,

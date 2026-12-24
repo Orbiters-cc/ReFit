@@ -388,7 +388,7 @@ namespace Orbiters.ReFit
         internal static bool[] DetailGroups(MeshSnapshot asset, bool[] tubes)
         {
             var result = tubes != null ? (bool[])tubes.Clone() : new bool[asset.GroupCount];
-            var open = asset.UnevenGroups();
+            var open = asset.EdgeGroups().uneven;
             var visited = new bool[asset.GroupCount]; var components = new List<List<int>>(); int largest = 0;
             for (int start = 0; start < visited.Length; start++)
             {

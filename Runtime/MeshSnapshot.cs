@@ -67,22 +67,24 @@ namespace Orbiters.ReFit
         public List<int>[] groupAdjacency;
         public int GroupCount => groupRep != null ? groupRep.Length : 0;
 
-        private bool[] unevenGroups;
+        private (bool[] open, bool[] uneven) edgeGroups;
 
         /// <summary>
-        /// The groups on an edge that is not between exactly two triangles (the edge of a sheet, or where sheets meet): a part of
-        /// the mesh without any is closed. Computed once per snapshot, thread safe, not to be written.
+        /// The groups on an edge of a single triangle (<c>open</c>: a hem), and those on an edge that is not between exactly two
+        /// (<c>uneven</c>: a hem, or where sheets meet; a part of the mesh without any is closed). Computed once per snapshot,
+        /// thread safe, not to be written.
         /// </summary>
-        internal bool[] UnevenGroups()
+        internal (bool[] open, bool[] uneven) EdgeGroups()
         {
             lock (derivedLock)
             {
-                if (unevenGroups != null) return unevenGroups;
+                if (edgeGroups.open != null) return edgeGroups;
                 var corners = new int[triangles.Length];
                 for (int i = 0; i < corners.Length; i++) corners[i] = groupOfVertex[triangles[i]];
+                var open = new bool[GroupCount];
                 var uneven = new bool[GroupCount];
-                GroupGraph.OfTriangles(corners, uneven.Length, null, uneven);
-                return unevenGroups = uneven;
+                GroupGraph.OfTriangles(corners, open.Length, open, uneven);
+                return edgeGroups = (open, uneven);
             }
         }
 

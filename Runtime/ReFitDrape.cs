@@ -45,7 +45,7 @@ namespace Orbiters.ReFit
         // Where each group was made, on the body it was made for (as authored, or as fitted for shapes added to a fit).
         private readonly Vector3[] made;
         // The target body's vertex neighbours (same topology for its shapes).
-        private readonly List<int>[] neighbours;
+        private readonly GroupGraph neighbours;
         // The clothing groups' body regions, or null.
         private readonly BodyRegion[] groupRegions;
         // Of clothing made for another body: the limb of the source each group lay over as made (see LimbFabric), and each target
@@ -257,24 +257,13 @@ namespace Orbiters.ReFit
         // the fabric from an open edge (an edge of a single triangle); Unknown for the others.
         private static BodyRegion[] LimbFabric(MeshSnapshot asset, Vector3[] made, MeshSnapshot source, MeshBvh sourceIndex, BodyRegion[] sourceRegions)
         {
-            var counts = new Dictionary<(int, int), int>();
-            for (int t = 0; t + 2 < asset.triangles.Length; t += 3)
-                for (int k = 0; k < 3; k++)
-                {
-                    int a = asset.groupOfVertex[asset.triangles[t + k]], b = asset.groupOfVertex[asset.triangles[t + (k + 1) % 3]];
-                    if (a == b) continue;
-                    var key = (Math.Min(a, b), Math.Max(a, b));
-                    counts.TryGetValue(key, out int n);
-                    counts[key] = n + 1;
-                }
+            var open = asset.EdgeGroups().open;
             var distance = new float[asset.GroupCount];
-            for (int g = 0; g < distance.Length; g++) distance[g] = float.MaxValue;
             var queue = new Queue<int>();
-            foreach (var pair in counts)
+            for (int g = 0; g < distance.Length; g++)
             {
-                if (pair.Value != 1) continue;
-                foreach (int g in new[] { pair.Key.Item1, pair.Key.Item2 })
-                    if (distance[g] > 0f) { distance[g] = 0f; queue.Enqueue(g); }
+                distance[g] = open[g] ? 0f : float.MaxValue;
+                if (open[g]) queue.Enqueue(g);
             }
             while (queue.Count > 0)
             {
@@ -310,20 +299,26 @@ namespace Orbiters.ReFit
                 true, SurfaceRules.Against(body.FaceNormals ?? body.CacheFaceNormals(), normal)).Found;
         }
 
-        private static List<int>[] Neighbours(MeshSnapshot body)
+        // Each vertex's neighbours, once per triangle on the edge to it (the average normals weigh them so), in the triangles' order.
+        private static GroupGraph Neighbours(MeshSnapshot body)
         {
-            var neighbours = new List<int>[body.worldVertices.Length];
-            for (int t = 0; t + 2 < body.triangles.Length; t += 3)
+            var triangles = body.triangles;
+            var start = new int[body.worldVertices.Length + 1];
+            for (int i = 0; i < triangles.Length; i++) start[triangles[i] + 1] += 2;
+            for (int v = 1; v < start.Length; v++) start[v] += start[v - 1];
+            var next = new int[2 * triangles.Length];
+            var fill = (int[])start.Clone();
+            for (int t = 0; t + 2 < triangles.Length; t += 3)
                 for (int e = 0; e < 3; e++)
                 {
-                    int a = body.triangles[t + e], b = body.triangles[t + (e + 1) % 3];
-                    (neighbours[a] ??= new List<int>()).Add(b);
-                    (neighbours[b] ??= new List<int>()).Add(a);
+                    int a = triangles[t + e], b = triangles[t + (e + 1) % 3];
+                    next[fill[a]++] = b;
+                    next[fill[b]++] = a;
                 }
-            return neighbours;
+            return new GroupGraph(start, next);
         }
 
-        private static Vector3[] MacroNormals(Vector3[] normals, List<int>[] neighbours)
+        private static Vector3[] MacroNormals(Vector3[] normals, GroupGraph neighbours)
         {
             var current = (Vector3[])normals.Clone();
             var next = new Vector3[current.Length];
@@ -332,26 +327,26 @@ namespace Orbiters.ReFit
                 Parallel.For(0, current.Length, i =>
                 {
                     var sum = current[i];
-                    if (neighbours[i] != null) foreach (int n in neighbours[i]) sum += current[n];
-                    next[i] = sum;
+                    for (int e = neighbours.start[i]; e < neighbours.start[i + 1]; e++) sum += current[neighbours.next[e]];
+                    next[i] = sum.normalized;
                 });
-                for (int i = 0; i < current.Length; i++) current[i] = next[i].normalized;
+                (current, next) = (next, current);
             }
             return current;
         }
 
         // Skin without a counterpart on the source (buttocks reaching far behind the base's) takes the decision of the
         // nearest skin across the body's surface that has one.
-        private static void Inherit(bool[] cover, bool[] decided, bool[] enclosed, List<int>[] neighbours)
+        private static void Inherit(bool[] cover, bool[] decided, bool[] enclosed, GroupGraph neighbours)
         {
             var queue = new Queue<int>();
             for (int i = 0; i < decided.Length; i++) if (decided[i]) queue.Enqueue(i);
             while (queue.Count > 0)
             {
                 int i = queue.Dequeue();
-                if (neighbours[i] == null) continue;
-                foreach (int n in neighbours[i])
+                for (int e = neighbours.start[i]; e < neighbours.start[i + 1]; e++)
                 {
+                    int n = neighbours.next[e];
                     if (decided[n] || (enclosed != null && enclosed[n])) continue;
                     decided[n] = true;
                     cover[n] = cover[i];
@@ -360,17 +355,17 @@ namespace Orbiters.ReFit
             }
         }
 
-        private static void FillHoles(bool[] cover, bool[] enclosed, List<int>[] neighbours)
+        private static void FillHoles(bool[] cover, bool[] enclosed, GroupGraph neighbours)
         {
             for (int pass = 0; pass < HolePasses; pass++)
             {
                 var next = (bool[])cover.Clone();
                 for (int i = 0; i < cover.Length; i++)
                 {
-                    if (cover[i] || neighbours[i] == null || (enclosed != null && enclosed[i])) continue;
+                    if (cover[i] || (enclosed != null && enclosed[i])) continue;
                     int on = 0;
-                    foreach (int n in neighbours[i]) if (cover[n]) on++;
-                    next[i] = on * 2 > neighbours[i].Count;
+                    for (int e = neighbours.start[i]; e < neighbours.start[i + 1]; e++) if (cover[neighbours.next[e]]) on++;
+                    next[i] = on * 2 > neighbours.Degree(i);
                 }
                 Array.Copy(next, cover, cover.Length);
             }

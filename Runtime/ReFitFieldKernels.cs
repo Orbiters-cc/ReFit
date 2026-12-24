@@ -17,7 +17,7 @@ namespace Orbiters.ReFit
         public readonly int[] next;
         public int Count => start.Length - 1;
 
-        private GroupGraph(int[] start, int[] next)
+        public GroupGraph(int[] start, int[] next)
         {
             this.start = start;
             this.next = next;

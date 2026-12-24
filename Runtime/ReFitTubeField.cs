@@ -39,7 +39,7 @@ namespace Orbiters.ReFit
             if (!enabled || asset.groupAdjacency == null) return result;
             int groupCount = asset.GroupCount;
             var visited = new bool[groupCount];
-            var uneven = asset.UnevenGroups();
+            var uneven = asset.EdgeGroups().uneven;
             var faces = new int[groupCount];
             for (int t = 0; t < asset.triangles.Length; t += 3) faces[asset.groupOfVertex[asset.triangles[t]]]++;
             var ringOf = new Ring[groupCount];

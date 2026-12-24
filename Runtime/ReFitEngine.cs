@@ -975,6 +975,8 @@ namespace Orbiters.ReFit
             public MeshBvh laidIndex;
             /// <summary>The source laid onto <see cref="laidOnto"/>, before the shown shapes carry it (or null).</summary>
             public ReFitBodyRegistration laid;
+            /// <summary>Source and target are copies of one body.</summary>
+            public bool sameBody;
             /// <summary>Per group, how much of the motion it takes (its distance to the first surface).</summary>
             public float[] falloff;
         }
@@ -1043,12 +1045,13 @@ namespace Orbiters.ReFit
             var laidOnto = shownMotion != null ? state.targetBare : targetBasis;
             var laidIndex = shownMotion != null ? laidOnto.Index() : bvhTarget;
             ReFitBodyRegistration laid = null;
+            bool same = false;
             if (state.wantMesh)
             {
                 // Two bodies: the source laid onto the target gives each source point its counterpart. Two copies of one body
                 // are one body: each point is its own, and on it clothing is only fitted anew to cover it or
                 // over the shapes it shows, closed tubes alone never.
-                bool same = state.sourceBody == laidOnto || SameSurface(state.sourceBody, laidOnto);
+                same = state.sourceBody == laidOnto || SameSurface(state.sourceBody, laidOnto);
                 if (same)
                 {
                     if (settings.coverDifferentBaseBody && Array.IndexOf(state.tubes.groups, false) >= 0 || shownMotion != null)
@@ -1119,6 +1122,7 @@ namespace Orbiters.ReFit
                 laidOnto = laidOnto,
                 laidIndex = laidIndex,
                 laid = laid,
+                sameBody = same,
                 falloff = falloff,
             };
         }
@@ -1177,7 +1181,8 @@ namespace Orbiters.ReFit
         private static void DecideMadeForAnother(State state, Correspondence c)
         {
             float under = AuthoredUnder(state.asset, c.bindings, c.firstSnap);
-            state.madeForAnother = state.settings.madeForAnotherBody || under > MadeForAnotherShare;
+            // On one body the fit is only asked for to cover it: nothing coming through was meant.
+            state.madeForAnother = state.settings.madeForAnotherBody || c.sameBody || under > MadeForAnotherShare;
             state.Report.Info("cloth-fit-covered", $"{under * 100f:0.0} % of the clothing near the skin lay more than {MadeForAnotherDepth * 1000f:0} mm " +
                 "under the body it is fitted from: made for " + (state.madeForAnother ? "another body, it goes around this one first." : "it, the fit keeps it as made."));
         }

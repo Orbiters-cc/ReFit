@@ -20,6 +20,9 @@ namespace Orbiters.ReFit
         private const float Settled = .5f;
         // What the first rounds leave a contact lacking beyond this is no bump under the fabric but skin at odds with other skin.
         private const float FineMost = .014f;
+        // The room a body shape leaves over its skin, of what it had: more by this share of how far the skin moves past the
+        // fabric's own motion, up to a most.
+        private const float MostShapeRoom = .005f, ShapeRoom = .0015f, ShapeShare = .2f;
         private const float Met = .001f, MetShare = .0005f;
         private const int FirstIterations = 300, RoundIterations = 25, RoundSolves = 3;
         // Points this near their contact are watched: they hold in a solve that would take them past it.
@@ -826,15 +829,16 @@ namespace Orbiters.ReFit
         }
 
         // How far the fabric straight out of skin is to lie over it (less than its room, down to negative, where the skin comes
-        // through coarse fabric); lack: what it has less than that. False: no fabric lies over it there.
-        private bool SkinGap(Vector3 point, Vector3 up, MeshSnapshot fabric, MeshBvh index, bool sunk, out float gap, out float lack, out Cover cover)
+        // through coarse fabric; as far as it lies over it now, up to most); lack: what it has less than that. False: no fabric
+        // lies over it there.
+        private bool SkinGap(Vector3 point, Vector3 up, MeshSnapshot fabric, MeshBvh index, bool sunk, float most, out float gap, out float lack, out Cover cover)
         {
             gap = resized ? ResizedClearance : MinClearance;
             lack = 0f;
             var facing = SurfaceRules.Facing(fabric.FaceNormals, up, Facing);
             var over = index.Ray(point + up * gap, up, CoverReach, true, facing);
             cover = Covering(over);
-            if (over.Found) return true;
+            if (over.Found) { gap = Mathf.Max(gap, Mathf.Min(most, gap + over.Distance)); return true; }
             var hit = index.Ray(point + up * gap, -up, DeepReach, true, facing);
             if (!hit.Found) return false;
             cover = Covering(hit);
@@ -995,7 +999,7 @@ namespace Orbiters.ReFit
 
         // The skin whose fabric straight out of it is known, of these, with its gap and lack.
         private int[] SkinGaps(int[] candidates, Vector3[] at, Vector3[] up, bool[] sunk, MeshSnapshot fabric, MeshBvh index,
-            bool[] grown = null, MeshSnapshot target = null, MeshSnapshot start = null, MeshBvh startIndex = null)
+            float most, bool[] grown = null, MeshSnapshot target = null, MeshSnapshot start = null, MeshBvh startIndex = null)
         {
             var known = new bool[candidates.Length];
             float[] gaps = new float[known.Length], lacks = new float[known.Length];
@@ -1005,11 +1009,11 @@ namespace Orbiters.ReFit
                 int t = candidates[c];
                 if (grown != null && grown[t])
                 {
-                    known[c] = SkinGap(target.worldVertices[t], target.worldNormals[t], start, startIndex, true, out gaps[c], out lacks[c], out covers[c]) &&
+                    known[c] = SkinGap(target.worldVertices[t], target.worldNormals[t], start, startIndex, true, 0f, out gaps[c], out lacks[c], out covers[c]) &&
                                (lacks[c] < GrownSunk || At(raised, covers[c]).sqrMagnitude > RaisedLeast * RaisedLeast);
                     return;
                 }
-                known[c] = SkinGap(at[t], up[t], fabric, index, sunk != null && sunk[t], out gaps[c], out lacks[c], out covers[c]);
+                known[c] = SkinGap(at[t], up[t], fabric, index, sunk != null && sunk[t], most, out gaps[c], out lacks[c], out covers[c]);
                 if (known[c] && sunk != null && sunk[t])
                 {
                     var cover = covers[c];

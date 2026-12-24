@@ -323,7 +323,7 @@ namespace Orbiters.ReFit
             steps.Lap("points");
             if (wrapping) Lift(motions);
             BuildElastic(authoredSurface, authoredIndex, sourceIndex, samples, weights, skin?.motion, skinTrust, motions);
-            var candidates = SkinGaps(candidateList.ToArray(), counterpartPoint, counterpartNormal, sunk, authoredSurface, authoredIndex, grown, target, startSurface, startIndex);
+            var candidates = SkinGaps(candidateList.ToArray(), counterpartPoint, counterpartNormal, sunk, authoredSurface, authoredIndex, 0f, grown, target, startSurface, startIndex);
             for (int c = 0; c < candidates.Length; c++)
                 if (grown != null && grown[candidates[c]]) counterpartPoint[candidates[c]] = target.worldVertices[candidates[c]] - At(motions, skinCover[c]);
             steps.Lap("elastic system");
@@ -365,7 +365,7 @@ namespace Orbiters.ReFit
             Samples(fitted, skin, target.Index(), out shapeSamples, out shapeWeights);
             shapeSurface = MeshSnapshot.WorldSurface.Of(target.worldVertices, target.triangles);
             shapeGaps = Gaps(fitted, target, solidIndex);
-            shapeCandidates = SkinGaps(shapeCandidates, target.worldVertices, target.worldNormals, null, surface, index);
+            shapeCandidates = SkinGaps(shapeCandidates, target.worldVertices, target.worldNormals, null, surface, index, MostShapeRoom);
             FittedOver(target, surface, index);
         }
 
@@ -395,7 +395,11 @@ namespace Orbiters.ReFit
             // The skin's hierarchy follows the frame where it moves the skin: the same answers as one built anew.
             var solid = solidIndex.Clone(shaped);
             solid.RefitTriangles(MeshSnapshot.MovedTriangles(target.triangles, shapeMotion));
-            return Drape(fitted, motions, body, solid, shapeCandidates, shapeGaps, skinGap, shapeLack, skinLack,
+            // Skin moving out past the fabric's own motion keeps the room it had: another shape may move it out again.
+            var rooms = new float[shapeCandidates.Length];
+            for (int c = 0; c < rooms.Length; c++)
+                rooms[c] = Mathf.Min(skinGap[c], ShapeRoom + ShapeShare * (shapeMotion[shapeCandidates[c]] - At(motions, skinCover[c])).magnitude);
+            return Drape(fitted, motions, body, solid, shapeCandidates, shapeGaps, rooms, shapeLack, skinLack,
                 Array.ConvertAll(points, p => motions[p.a] * p.bary.x + motions[p.b] * p.bary.y + motions[p.c] * p.bary.z),
                 Array.ConvertAll(shapeCandidates, t => shapeMotion[t]), null, report, "'" + shapeName + "'", null);
         }

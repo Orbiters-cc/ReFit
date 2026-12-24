@@ -174,7 +174,8 @@ namespace Orbiters.ReFit.Editor.Tests
                         for (int v = 0; v < primary.Length; v++)
                         {
                             var point = result.mesh.vertices[v] + primary[v] + flex[v] * weight;
-                            if (point.z < .06f + .02f * weight + .004f)
+                            // The 2 mm kept over a garment worn under it, less what the solve leaves.
+                            if (point.z < .06f + .02f * weight + .0015f)
                                 throw new Exception($"Outer layer clips at weight {weight}, vertex {v}: {point.z}.");
                             if (Mathf.Abs(point.x - outer.sharedMesh.vertices[v].x) > .00001f || Mathf.Abs(point.y - outer.sharedMesh.vertices[v].y) > .00001f)
                                 throw new Exception("Coverage extended the open hem tangentially.");

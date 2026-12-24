@@ -211,6 +211,55 @@ namespace Orbiters.ReFit.Editor.Tests
             }
         }
 
+        [Test]
+        public void ANarrowBodyShapeStaysUnderCoarseFabric()
+        {
+            var body = Sheet(33, 0f);
+            var cloth = Sheet(7, .005f);
+            var cloths = new ReFitClothFit(cloth, Bindings(cloth, body), body, null, CancellationToken.None);
+            cloths.Rest(null, body, null, body.Index(), null, null);
+            cloths.PrepareShapes(null, body, null);
+            // A peak of 28 mm between the fabric's points, 5 cm apart.
+            var shape = body.worldVertices.Select(p => Vector3.forward * Peak(p, .028f)).ToArray();
+            var move = cloths.Shape(body, shape, null, null, "peak");
+            foreach (float weight in new[] { .25f, .5f, 1f, 2f })
+                Assert.That(LeastRoomOver(body.worldVertices.Select((p, v) => p + shape[v] * weight), Fitted(cloth, move.Select(m => m * weight).ToArray()), cloth),
+                    Is.GreaterThan(.0005f), $"At {weight} it stays under the fabric.");
+        }
+
+        [Test]
+        public void ResizedClothingGoesOverANarrowPeakThroughIt()
+        {
+            var flat = Sheet(33, 0f);
+            var body = MeshSnapshot.FromWorld(flat.worldVertices.Select(p => p + Vector3.forward * Peak(p, .025f)).ToArray(), flat.triangles, true);
+            var cloth = Sheet(7, .005f);
+            Assert.That(LeastRoomOver(body.worldVertices, Fitted(cloth, Fit(body, cloth, body, true, out _)), cloth), Is.GreaterThan(-.0001f));
+        }
+
+        private static float Peak(Vector3 p, float height) => height * Mathf.Exp(-((p.x - .025f) * (p.x - .025f) + (p.y - .425f) * (p.y - .425f)) / .00018f);
+
+        private static float LeastRoomOver(IEnumerable<Vector3> skin, Vector3[] fitted, MeshSnapshot cloth)
+        {
+            var surface = MeshSnapshot.FromWorld(fitted, cloth.triangles.Select(v => cloth.groupOfVertex[v]).ToArray(), false);
+            surface.CacheFaceNormals();
+            var index = MeshSnapshot.BuildIndex(surface);
+            return skin.Min(p =>
+            {
+                var hit = index.ClosestPoint(p, .1f);
+                return Vector3.Dot(hit.Position - p, surface.FaceNormal(hit.TriangleOrNone));
+            });
+        }
+
+        // A flat sheet of 30 cm facing +z, count points a side.
+        private static MeshSnapshot Sheet(int count, float z)
+        {
+            var triangles = new List<int>();
+            for (int y = 0; y + 1 < count; y++)
+                for (int x = 0, i = y * count; x + 1 < count; x++, i++) triangles.AddRange(new[] { i, i + 1, i + count, i + 1, i + count + 1, i + count });
+            return MeshSnapshot.FromWorld(Enumerable.Range(0, count * count).Select(i => new Vector3(-.15f + .3f * (i % count) / (count - 1), .3f + .3f * (i / count) / (count - 1), z)).ToArray(),
+                triangles.ToArray(), true);
+        }
+
         private static Vector3[] Fit(MeshSnapshot source, MeshSnapshot cloth, MeshSnapshot target, bool resized, out ReFitClothFit fit)
         {
             fit = new ReFitClothFit(cloth, Bindings(cloth, source), source, null, CancellationToken.None) { resized = resized };

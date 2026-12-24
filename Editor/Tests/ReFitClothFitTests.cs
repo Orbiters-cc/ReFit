@@ -214,17 +214,22 @@ namespace Orbiters.ReFit.Editor.Tests
         [Test]
         public void ANarrowBodyShapeStaysUnderCoarseFabric()
         {
-            var body = Sheet(33, 0f);
-            var cloth = Sheet(7, .005f);
+            foreach (float size in new[] { 1f, 1.7f }) NarrowBodyShapeStaysUnder(Sized(Sheet(33, 0f), size), Sized(Sheet(7, .005f), size), size);
+        }
+
+        private static MeshSnapshot Sized(MeshSnapshot sheet, float size) => MeshSnapshot.FromWorld(sheet.worldVertices.Select(p => p * size).ToArray(), sheet.triangles, true);
+
+        private static void NarrowBodyShapeStaysUnder(MeshSnapshot body, MeshSnapshot cloth, float size)
+        {
             var cloths = new ReFitClothFit(cloth, Bindings(cloth, body), body, null, CancellationToken.None);
             cloths.Rest(null, body, null, body.Index(), null, null);
             cloths.PrepareShapes(null, body, null);
             // A peak of 28 mm between the fabric's points, 5 cm apart.
-            var shape = body.worldVertices.Select(p => Vector3.forward * Peak(p, .028f)).ToArray();
+            var shape = body.worldVertices.Select(p => Vector3.forward * size * Peak(p / size, .028f)).ToArray();
             var move = cloths.Shape(body, shape, null, null, "peak");
             foreach (float weight in new[] { .25f, .5f, 1f, 2f })
                 Assert.That(LeastRoomOver(body.worldVertices.Select((p, v) => p + shape[v] * weight), Fitted(cloth, move.Select(m => m * weight).ToArray()), cloth),
-                    Is.GreaterThan(.0005f), $"At {weight} it stays under the fabric.");
+                    Is.GreaterThan(.0005f), $"At {weight} it stays under the fabric, {size} times the size.");
         }
 
         [Test]

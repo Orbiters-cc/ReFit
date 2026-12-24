@@ -135,7 +135,7 @@ body or the shapes it shows, and shapes are draped by the same fit in either cas
   legs, which bend the most: what it has over the loosest quarter of them, 2 to 10 mm (trousers do, stockings do not).
 - **Shapes.** Body shapes are solved the same way from the fitted clothing, with the same system: its groups take the shape
   motion of the target skin under them, and the contacts hold the room of the fit over the shaped body. Where the skin comes
-  out past the fabric's own motion it is given more of the room it had (1.5 mm and a fifth of the difference, up to 5 mm), so a
+  out past the fabric's own motion it is given more of the room it had (1.5 mm and a fifth of the difference, up to 8 mm), so a
   narrow peak stays under coarse fabric at any weight, and shapes added up stay apart. What the fit left is kept, not corrected
   again by every shape.
 

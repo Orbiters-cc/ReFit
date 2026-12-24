@@ -353,6 +353,7 @@ namespace Orbiters.ReFit
             Vector3[] Checked(Vector3[] fitted)
             {
                 Limited(authored, fitted, target, candidates, report, "the fit");
+                progress?.Invoke(1f);
                 return fitted;
             }
 

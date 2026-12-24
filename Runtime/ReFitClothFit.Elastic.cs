@@ -23,7 +23,7 @@ namespace Orbiters.ReFit
         private const float FineMost = .014f;
         // The room a body shape leaves over its skin, of what it had: more by this share of how far the skin moves past the
         // fabric's own motion, up to a most.
-        private const float MostShapeRoom = .005f, ShapeRoom = .0015f, ShapeShare = .2f;
+        private const float MostShapeRoom = .008f, ShapeRoom = .0015f, ShapeShare = .2f;
         private const float Met = .001f, MetShare = .0005f;
         private const int FirstIterations = 300, RoundIterations = 25, RoundSolves = 3;
         // Points this near their contact are watched: they hold in a solve that would take them past it.

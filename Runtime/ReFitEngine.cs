@@ -3625,7 +3625,7 @@ namespace Orbiters.ReFit
                 perBone[k] = body.bones[k] != null && boneRegions.TryGetValue(body.bones[k], out var r) ? r : BodyRegion.Unknown;
             Parallel.For(0, triCount, t =>
             {
-                var shares = new float[6];
+                Span<float> shares = stackalloc float[6];
                 float total = 0f;
                 for (int corner = 0; corner < 3; corner++)
                 {
@@ -3659,7 +3659,7 @@ namespace Orbiters.ReFit
             return result;
         }
 
-        private static void AddRegionShare(float[] shares, ref float total, BodyRegion[] perBone, int index, float weight)
+        private static void AddRegionShare(Span<float> shares, ref float total, BodyRegion[] perBone, int index, float weight)
         {
             if (weight <= 0f || index < 0 || index >= perBone.Length || perBone[index] == BodyRegion.Unknown) return;
             shares[(int)perBone[index]] += weight;

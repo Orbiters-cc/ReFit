@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Unity.Burst;
+using Orbiters.Toolkit.Meshes;
 using UnityEngine;
 using Unity.Mathematics;
 
@@ -150,7 +151,9 @@ namespace Orbiters.ReFit
                     ties = pties, tieCount = ties.Length, contacts = pheld, contactCount = contacts.Count,
                     stretch = Stretch * Stretch,
                 };
-                return ReFitElasticKernels.Solve(&system, u, m, pwork, most, tolerance);
+                return MeshBvh.QueriesCompiled
+                    ? ReFitElasticKernels.SolveCompiled(&system, u, m, pwork, most, tolerance)
+                    : ReFitElasticKernels.Solve(&system, u, m, pwork, most, tolerance);
             }
         }
     }
@@ -169,13 +172,14 @@ namespace Orbiters.ReFit
             public double stretch;
         }
 
-        public delegate int SolveFn(Terms* s, double* u, double* wish, double* work, int most, double tolerance);
+        [BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard, CompileSynchronously = true)]
+        public static int SolveCompiled(Terms* s, double* u, double* wish, double* work, int most, double tolerance) =>
+            Solve(s, u, wish, work, most, tolerance);
 
         /// <summary>
         /// Conjugate gradients preconditioned by each group's own 3x3 block (its contacts tie its axes), from u.
         /// <paramref name="work"/>: six vectors of 3 per group, then six values per group.
         /// </summary>
-        [BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard, CompileSynchronously = true)]
         public static int Solve(Terms* s, double* u, double* wish, double* work, int most, double tolerance)
         {
             int n = s->count, size = 3 * n;

@@ -11,7 +11,7 @@ namespace Orbiters.ReFit
     /// The clothing as one elastic surface: its welded groups' displacement from the clothing as authored, bent and stretched
     /// as little as its wishes allow. Minimises, over the displacement u of the groups,
     /// <code>
-    /// reach^4 |M^-1/2 L u|² + (Stretch reach)² u.L u          (authored wrinkles kept: only the displacement is smoothed)
+    /// reach^4 |M^-1/2 L u|² + (tension reach)² u.L u          (authored wrinkles kept: only the displacement is smoothed)
     /// + sum M a |u - wish|²                          (each group's own wish, the motion of the skin under it, by its trust a)
     /// + sum tie |u_g - u(host)|²                     (a button, a lining, a belt: moves as the fabric it lies on)
     /// + sum w (n.u(point) - amount)²                 (contacts: a point of the fabric to be held out along n)
@@ -22,8 +22,6 @@ namespace Orbiters.ReFit
     /// </summary>
     internal sealed class ReFitElasticCloth
     {
-        // How far stretching counts beside bending, as a share of the reach: a tilt is not carried on past a few reaches.
-        private const double Stretch = 1;
         // Groups with less area than this (metres²: slivers of a bevelled seam) count as this much; cotangents within bounds.
         private const double LeastArea = 4e-6, LeastCotangent = .05, MostCotangent = 5;
         private const double TieStrength = 100;
@@ -54,9 +52,10 @@ namespace Orbiters.ReFit
 
         /// <param name="trust">Per group, how much its wish counts (1: fully).</param>
         /// <param name="reach">The reach of a push over the fabric (metres).</param>
-        public ReFitElasticCloth(Vector3[] positions, int[] triangles, IReadOnlyList<int>[] adjacency, float[] trust, List<Tie> ties, double reach)
+        /// <param name="tension">How far stretching counts beside bending, as a share of the reach: a tilt is not carried on past a few reaches.</param>
+        public ReFitElasticCloth(Vector3[] positions, int[] triangles, IReadOnlyList<int>[] adjacency, float[] trust, List<Tie> ties, double reach, double tension = 1)
         {
-            stretch = Stretch * reach * (Stretch * reach);
+            stretch = tension * reach * (tension * reach);
             double bend = reach * reach * reach * reach;
             count = positions.Length;
             this.ties = ties.ToArray();

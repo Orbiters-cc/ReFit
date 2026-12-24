@@ -13,11 +13,19 @@ namespace Orbiters.ReFit
     /// </summary>
     internal sealed class ReFitSurfaceCoverage
     {
-        // The fit's push is spread over few rings, a shape frame's farther.
-        private const int FittedSpreadIterations = 2, SpreadIterations = 5;
-        private const float FittedSpreadStrength = .5f, SpreadStrength = .8f;
+        // Rounds of finding what the clothing lacks and solving for it, at most: the supports stiffen over the first ones.
+        private const int Rounds = 14, RampRounds = 8, RoundSolves = 3, RoundIterations = 25;
+        private const float FirstStrength = 30f, SupportStrength = 400f, LeastArea = 2e-5f;
+        // How far a push reaches over the fabric, and how taut that is: loose, the edges past a push stand out from it.
+        private const double Reach = .03, Tension = 3;
+        // Supports this near their room are watched: they hold in a solve that would take the clothing past it.
+        private const float Nearby = .004f;
+        // A shortfall under this is met; a fabric face turned farther than this from the garment under it is not over it.
+        private const float Met = .0001f, Facing = .35f;
         // How far a point may be pushed.
         private const float MostPush = .08f;
+        // Clothing deeper than this in the garment under it stands in an opening of it (a collar in a neck), not under its fabric.
+        private const float Deepest = .06f;
         // Clothing left short of its targeted clearance clips only inside the surface it covers or this close to it.
         // Farther out it only has less room than the correction aims for: not worth a warning.
         internal const float ClipTolerance = .001f;
@@ -46,7 +54,8 @@ namespace Orbiters.ReFit
         private List<List<int>> pieces;
         private bool[] protectedGroups;
         private int[] triangles;
-        private Vector3[] outward;
+        private ReFitElasticCloth elastic;
+        private float[] area;
         // The closed details carried with the fabric, and of them the closed rings (a belt, a drawstring).
         private bool[] tubes, rings;
         private string garmentName;
@@ -82,30 +91,26 @@ namespace Orbiters.ReFit
                 result.basis[g] = asset.worldVertices[asset.groupRep[g]] + (primary != null ? primary[g] : Vector3.zero);
             for (int i = 0; i < vertices.Length; i++) vertices[i] = result.basis[asset.groupOfVertex[i]];
             var bodyIndex = body.Index();
-            result.outward = new Vector3[result.basis.Length];
             var contacts = new VertexSupport?[result.basis.Length];
             Parallel.For(0, result.basis.Length, g =>
             {
                 var nearest = bodyIndex.ClosestPoint(result.basis[g], .2f);
                 if (!nearest.Found) return;
-                result.outward[g] = body.BaryNormal(nearest.TriangleOrNone, nearest.Bary);
+                var outward = body.BaryNormal(nearest.TriangleOrNone, nearest.Bary);
                 var offset = result.basis[g] - nearest.Position;
                 var faceNormal = body.FaceNormal(nearest.TriangleOrNone);
                 var tangent = offset - faceNormal * Vector3.Dot(offset, faceNormal);
                 float authoredGap = authored != null ? AuthoredGap(asset.worldVertices[asset.groupRep[g]], authored, body.triangles, nearest.TriangleOrNone, nearest.Bary) : 0;
                 if (authored != null && authoredGap < -AuthoredTolerance) return;
-                if (!result.protectedGroups[g] && nearest.Distance <= .1f && tangent.sqrMagnitude <= .005f * .005f)
+                if (!result.protectedGroups[g] && nearest.Distance <= Deepest && tangent.sqrMagnitude <= .005f * .005f)
                     contacts[g] = new VertexSupport { group = g, triangle = nearest.TriangleOrNone, bary = nearest.Bary,
-                        normal = result.outward[g], gap = authored != null ? Mathf.Clamp(authoredGap, 0, LayerClearance) : Mathf.Max(0, Vector3.Dot(result.basis[g] - nearest.Position, result.outward[g])),
-                        signedGap = Vector3.Dot(result.basis[g] - nearest.Position, result.outward[g]) };
+                        normal = outward, gap = authored != null ? Mathf.Clamp(authoredGap, 0, LayerClearance) : Mathf.Max(0, Vector3.Dot(result.basis[g] - nearest.Position, outward)),
+                        signedGap = Vector3.Dot(result.basis[g] - nearest.Position, outward) };
             });
             foreach (var contact in contacts) if (contact.HasValue) result.vertexSupports.Add(contact.Value);
             var cloth = new MeshSnapshot { worldVertices = vertices, triangles = asset.triangles };
             var clothNormals = cloth.CacheFaceNormals();
             var index = MeshSnapshot.BuildIndex(cloth);
-            // The clothing can begin several centimetres inside it. The nearest face and the opening tests keep: a larger search
-            // must not bridge an open hem.
-            const float range = .08f;
             var samples = new Support?[body.worldVertices.Length];
             var enclosed = body.HiddenVertices();
             Parallel.For(0, body.worldVertices.Length, i =>
@@ -115,12 +120,12 @@ namespace Orbiters.ReFit
                 var bodyNormal = body.worldNormals[i];
                 // Never search past a nearby opening/lining for a distant outward-facing triangle.
                 var facing = SurfaceRules.Facing(clothNormals, bodyNormal, .35f);
-                var hit = index.ClosestPoint(body.worldVertices[i], range);
+                var hit = index.ClosestPoint(body.worldVertices[i], MostPush);
                 if (!hit.Found) return;
                 if (Vector3.Dot(cloth.FaceNormal(hit.TriangleOrNone), bodyNormal) < .35f)
                 {
                     // Look past a thin inward lining only to its immediately adjacent outer fabric.
-                    hit = index.ClosestPoint(body.worldVertices[i], Mathf.Min(range, hit.Distance + .005f), facing);
+                    hit = index.ClosestPoint(body.worldVertices[i], Mathf.Min(MostPush, hit.Distance + .005f), facing);
                     if (!hit.Found) return;
                 }
                 int t = hit.TriangleOrNone * 3;
@@ -130,7 +135,7 @@ namespace Orbiters.ReFit
                 float gap = Vector3.Dot(hit.Position - body.worldVertices[i], normal);
                 // Reject skin beyond an opening instead of extending the hem to cover it.
                 var tangent = hit.Position - body.worldVertices[i] - normal * gap;
-                if (tangent.sqrMagnitude > .001f * .001f || gap > range) return;
+                if (tangent.sqrMagnitude > .001f * .001f || gap > MostPush || gap < -Deepest) return;
                 if (authored != null)
                 {
                     var p0 = asset.worldVertices[asset.triangles[t]]; var p1 = asset.worldVertices[asset.triangles[t + 1]]; var p2 = asset.worldVertices[asset.triangles[t + 2]];
@@ -144,7 +149,12 @@ namespace Orbiters.ReFit
             });
             // The solver accumulates constraints in vertex order, regardless of query completion order.
             foreach (var sample in samples) if (sample.HasValue) result.supports.Add(sample.Value);
-            return result.supports.Count == 0 && result.vertexSupports.Count == 0 ? null : result;
+            if (result.supports.Count == 0 && result.vertexSupports.Count == 0) return null;
+            result.area = ReFitClothFit.SkinArea(body);
+            var held = new float[result.basis.Length];
+            for (int g = 0; g < held.Length; g++) held[g] = 1f;
+            result.elastic = new ReFitElasticCloth(result.basis, result.triangles, result.adjacency, held, new List<ReFitElasticCloth.Tie>(), Reach, Tension);
+            return result;
         }
 
         // Authored interpenetration finer than this is noise, not a part made to pass under another.
@@ -210,110 +220,94 @@ namespace Orbiters.ReFit
 
         /// <summary>
         /// Moves <paramref name="deltas"/> over the garment, moved by <paramref name="bodyDelta"/> (a shape frame) or as it lies
-        /// (null), at most <see cref="MostPush"/> from <paramref name="rawDeltas"/>.
+        /// (null), at most <see cref="MostPush"/> from <paramref name="rawDeltas"/>: as one elastic surface (<see cref="ReFitElasticCloth"/>).
         /// </summary>
         public void Apply(MeshSnapshot body, Vector3[] bodyDelta, Vector3[] deltas, Vector3[] rawDeltas, ReFitReport report, string label)
         {
             var original = (Vector3[])deltas.Clone();
+            var push = new double[deltas.Length * 3];
+            var workspace = new ReFitElasticCloth.Workspace(new Vector3[deltas.Length]);
+            var near = new List<ReFitElasticCloth.Contact>();
+            var wanting = new List<ReFitElasticCloth.Contact>();
             int corrected = 0;
-            var corrections = new Vector3[deltas.Length];
-            var weights = new float[deltas.Length];
-            float residual = 0;
-            // Clearance of the support most at risk of clipping (RisksClipping); infinite when none is.
-            float clipping = float.PositiveInfinity;
-            var limits = BuildLimits(original, bodyDelta != null);
-            var positions = new Vector3[deltas.Length];
-            for (int iteration = 0; iteration < 48; iteration++)
+            for (int round = 0; round < Rounds; round++)
             {
-                Array.Clear(corrections, 0, corrections.Length);
-                Array.Clear(weights, 0, weights.Length);
-                for (int g = 0; g < positions.Length; g++) positions[g] = basis[g] + deltas[g];
-                float worst = 0, closest = float.PositiveInfinity;
-                // Dense skin samples constrain face interiors; cloth samples additionally catch deep
-                // penetrations and folded cuffs whose face normals no longer point toward the skin.
-                foreach (var s in vertexSupports)
+                float strength = FirstStrength * Mathf.Pow(SupportStrength / FirstStrength, Mathf.Min(1f, (float)round / RampRounds));
+                near.Clear();
+                Shortfalls(body, bodyDelta, deltas, (a, b, c, bary, normal, missing, facing, over, _) =>
                 {
-                    int a = body.triangles[s.triangle * 3], b = body.triangles[s.triangle * 3 + 1], c = body.triangles[s.triangle * 3 + 2];
-                    var motion = bodyDelta == null ? Vector3.zero : bodyDelta[a] * s.bary.x + bodyDelta[b] * s.bary.y + bodyDelta[c] * s.bary.z;
-                    if (bodyDelta != null && motion.sqrMagnitude < 1e-10f) continue;
-                    var skin = body.worldVertices[a] * s.bary.x + body.worldVertices[b] * s.bary.y + body.worldVertices[c] * s.bary.z + motion;
-                    // Shapes are additive. Each one preserves the achieved base clearance rather
-                    // than applying the same unresolved base repair again (even for tiny skin motion).
-                    float safety = bodyDelta != null ? s.signedGap : Room(s.gap);
-                    float missing = safety - Vector3.Dot(positions[s.group] - skin, s.normal);
-                    if (missing <= .00005f) continue;
-                    corrections[s.group] += s.normal * missing; weights[s.group]++;
-                    worst = Mathf.Max(worst, missing); corrected++;
-                }
-                foreach (var s in supports)
+                    if (missing <= -Nearby) return;
+                    var pushed = Pushed(a) * bary.x + Pushed(b) * bary.y + Pushed(c) * bary.z;
+                    near.Add(new ReFitElasticCloth.Contact { a = a, b = b, c = c, bary = bary, normal = normal, amount = Vector3.Dot(pushed, normal) + missing / facing,
+                        weight = strength * Mathf.Max(LeastArea, (float)over) });
+                });
+                if (!near.Exists(s => Wanting(s) > Met)) break;
+                for (int k = 0; k < RoundSolves; k++)
                 {
-                    if (bodyDelta != null && bodyDelta[s.vertex].sqrMagnitude < 1e-10f) continue;
-                    var skin = body.worldVertices[s.vertex] + (bodyDelta != null ? bodyDelta[s.vertex] : Vector3.zero);
-                    var reference = body.worldNormals[s.vertex];
-                    // Retain the original material correspondence. Rebinding to the nearest moving
-                    // face can jump to the opposite leg or lining and progressively fold the seam.
-                    int ga = s.a, gb = s.b, gc = s.c;
-                    var n = MeshSnapshot.Unit(Vector3.Cross(positions[gb] - positions[ga], positions[gc] - positions[ga]));
-                    if (Vector3.Dot(n, reference) < .35f) continue;
-                    var p = positions[ga] * s.bary.x + positions[gb] * s.bary.y + positions[gc] * s.bary.z;
-                    // Do not spend the original gap independently in every additive shape.
-                    float safety = bodyDelta != null ? s.signedGap : Room(s.gap);
-                    float missing = safety - Vector3.Dot(p - skin, n);
-                    if (missing <= .00005f) continue;
-                    worst = Mathf.Max(worst, missing); corrected++;
-                    if (RisksClipping(missing, safety - missing)) closest = Mathf.Min(closest, safety - missing);
-                    // Follow the body's outward direction. Pushing along a newly tilted fabric face
-                    // introduces tangential drift that can reopen intersections at intermediate weights.
-                    var push = reference * (missing / (Mathf.Max(.35f, Vector3.Dot(n, reference)) * s.bary.sqrMagnitude));
-                    corrections[ga] += push * s.bary.x; weights[ga]++;
-                    corrections[gb] += push * s.bary.y; weights[gb]++;
-                    corrections[gc] += push * s.bary.z; weights[gc]++;
+                    wanting.Clear();
+                    foreach (var s in near) if (Wanting(s) > 0f) wanting.Add(s);
+                    corrected = Math.Max(corrected, wanting.Count);
+                    elastic.Solve(push, workspace, wanting, RoundIterations);
                 }
-                for (int g = 0; g < deltas.Length; g++)
-                    if (weights[g] > 0) deltas[g] = Within(deltas[g] + corrections[g] / weights[g], rawDeltas[g]);
-                // Spread support over the local fabric rather than stretching a short seam edge.
-                // Leave the final passes unsmoothed so diffusion cannot be the last collision operation.
-                if (iteration < 40 && iteration % 4 == 3)
-                {
-                    var field = new Vector3[deltas.Length];
-                    for (int g = 0; g < field.Length; g++) field[g] = deltas[g] - original[g];
-                    DeltaField.Smooth(field, adjacency, bodyDelta == null ? FittedSpreadIterations : SpreadIterations, bodyDelta == null ? FittedSpreadStrength : SpreadStrength);
-                    for (int g = 0; g < field.Length; g++)
-                        deltas[g] = protectedGroups[g] ? original[g] : Within(original[g] + field[g], rawDeltas[g]);
-                }
-                residual = worst;
-                clipping = closest;
-                Regularize(deltas, original, bodyDelta != null, limits);
-                if (worst <= .0001f && iteration >= 40) break;
+                for (int g = 0; g < deltas.Length; g++) deltas[g] = rawDeltas[g] + Vector3.ClampMagnitude(original[g] + Pushed(g) - rawDeltas[g], MostPush);
             }
-            float max = 0;
             FollowDetails(deltas, original);
             FollowPieces(deltas, original);
-            residual = 0;
-            clipping = float.PositiveInfinity;
-            foreach (var s in supports)
+            float max = 0, residual = 0;
+            // Clearance of the support most at risk of clipping (RisksClipping); infinite when none is.
+            float clipping = float.PositiveInfinity;
+            Shortfalls(body, bodyDelta, deltas, (a, b, c, bary, normal, missing, _, _, room) =>
             {
-                if (bodyDelta != null && bodyDelta[s.vertex].sqrMagnitude < 1e-10f) continue;
-                var a = basis[s.a] + deltas[s.a]; var b = basis[s.b] + deltas[s.b]; var c = basis[s.c] + deltas[s.c];
-                var n = MeshSnapshot.Unit(Vector3.Cross(b - a, c - a));
-                if (Vector3.Dot(n, body.worldNormals[s.vertex]) < .35f) continue;
-                var skin = body.worldVertices[s.vertex] + (bodyDelta != null ? bodyDelta[s.vertex] : Vector3.zero);
-                float safety = bodyDelta != null ? s.signedGap : Room(s.gap);
-                float shortfall = safety - Vector3.Dot(a*s.bary.x + b*s.bary.y + c*s.bary.z - skin, n);
-                residual = Mathf.Max(residual, shortfall);
-                if (RisksClipping(shortfall, safety - shortfall)) clipping = Mathf.Min(clipping, safety - shortfall);
-            }
+                if (a == b) return;
+                residual = Mathf.Max(residual, missing);
+                if (RisksClipping(missing, room - missing)) clipping = Mathf.Min(clipping, room - missing);
+            });
             for (int g = 0; g < deltas.Length; g++) max = Mathf.Max(max, (deltas[g] - original[g]).magnitude);
-            report?.Info("surface-coverage", $"{label}: {supports.Count} supports on {garmentName}, {corrected} constraint corrections, maximum coverage " +
+            report?.Info("surface-coverage", $"{label}: {supports.Count + vertexSupports.Count} supports on {garmentName}, {corrected} of them pushing, maximum coverage " +
                 $"correction {max * 1000:F3}mm, last support residual {residual * 1000:F3}mm short of the targeted clearance. Support residual is not a full mesh-intersection test.");
             if (clipping < ClipTolerance)
                 report?.Warn("surface-coverage-limited", LimitedWarning(label, garmentName, clipping));
+
+            Vector3 Pushed(int g) => new Vector3((float)push[3 * g], (float)push[3 * g + 1], (float)push[3 * g + 2]);
+
+            float Wanting(in ReFitElasticCloth.Contact s) => s.amount - Vector3.Dot(Pushed(s.a) * s.bary.x + Pushed(s.b) * s.bary.y + Pushed(s.c) * s.bary.z, s.normal);
+        }
+
+        private delegate void Shortfall(int a, int b, int c, Vector3 bary, Vector3 normal, float missing, float facing, double area, float room);
+
+        // What the clothing lacks of its room at each support, along the garment's own way out there.
+        // Dense samples of the garment constrain the inside of the clothing's faces; the clothing's points additionally catch
+        // deep penetrations and folded cuffs whose faces no longer turn from the garment.
+        private void Shortfalls(MeshSnapshot body, Vector3[] bodyDelta, Vector3[] deltas, Shortfall found)
+        {
+            foreach (var s in vertexSupports)
+            {
+                int a = body.triangles[s.triangle * 3], b = body.triangles[s.triangle * 3 + 1], c = body.triangles[s.triangle * 3 + 2];
+                var motion = bodyDelta == null ? Vector3.zero : bodyDelta[a] * s.bary.x + bodyDelta[b] * s.bary.y + bodyDelta[c] * s.bary.z;
+                if (bodyDelta != null && motion.sqrMagnitude < 1e-10f) continue;
+                var skin = body.worldVertices[a] * s.bary.x + body.worldVertices[b] * s.bary.y + body.worldVertices[c] * s.bary.z + motion;
+                // Shapes are additive: each keeps the clearance the fit has, and does not repair it again.
+                float room = bodyDelta != null ? s.signedGap : Room(s.gap);
+                found(s.group, s.group, s.group, new Vector3(1f, 0f, 0f), s.normal, room - Vector3.Dot(basis[s.group] + deltas[s.group] - skin, s.normal), 1f, elastic.area[s.group], room);
+            }
+            foreach (var s in supports)
+            {
+                if (bodyDelta != null && bodyDelta[s.vertex].sqrMagnitude < 1e-10f) continue;
+                // The fabric found over it at first stays its own: the nearest face as it moves can be the other leg's or a lining's.
+                var a = basis[s.a] + deltas[s.a]; var b = basis[s.b] + deltas[s.b]; var c = basis[s.c] + deltas[s.c];
+                var normal = body.worldNormals[s.vertex];
+                var over = MeshSnapshot.Unit(Vector3.Cross(b - a, c - a));
+                float facing = Vector3.Dot(over, normal);
+                if (facing < Facing) continue;
+                var skin = body.worldVertices[s.vertex] + (bodyDelta != null ? bodyDelta[s.vertex] : Vector3.zero);
+                float room = bodyDelta != null ? s.signedGap : Room(s.gap);
+                float clearance = Vector3.Dot(a * s.bary.x + b * s.bary.y + c * s.bary.z - skin, over);
+                found(s.a, s.b, s.c, s.bary, normal, room - clearance, facing, area[s.vertex], room);
+            }
         }
 
         // The room kept over the garment at a support: its gap as authored, or its gap but at least the clearance.
         private float Room(float gap) => ordered ? gap : Mathf.Max(LayerClearance, gap);
-
-        private static Vector3 Within(Vector3 value, Vector3 raw) => raw + Vector3.ClampMagnitude(value - raw, MostPush);
 
         /// <summary>
         /// A support the bounded correction left at risk of clipping: still short of its targeted clearance, and inside the
@@ -473,122 +467,6 @@ namespace Orbiters.ReFit
                 }
                 Array.Copy(next, carried, carried.Length);
             }
-        }
-
-        private sealed class RegularizationLimits
-        {
-            public readonly List<(int a, int b, float maximum)> edges = new List<(int, int, float)>();
-            public readonly List<(int a, int b, int c, Vector3 da, Vector3 db, Vector3 dc, Vector3 normal, float minimum)> faces
-                = new List<(int, int, int, Vector3, Vector3, Vector3, Vector3, float)>();
-            // A limit depends only on its groups' displacements: one met when last tested, whose groups have not moved since,
-            // is met still and is skipped (the order and the arithmetic of the others are unchanged). Times on one clock: when
-            // each group last moved, when each limit was last tested; the displacements as the last regularization left them.
-            public long clock;
-            public long[] moved, edgeTested, faceTested;
-            public Vector3[] left;
-        }
-
-        // Capture invariant rest geometry once per frame, preserving constraint order and arithmetic.
-        private RegularizationLimits BuildLimits(Vector3[] original, bool transferred)
-        {
-            var limits = new RegularizationLimits();
-            for (int a = 0; a < adjacency.Length; a++)
-                foreach (int b in adjacency[a])
-                    if (b > a && !(protectedGroups[a] && protectedGroups[b]))
-                        limits.edges.Add((a, b, (basis[a] + original[a] - basis[b] - original[b]).magnitude * .35f));
-            for (int t = 0; t < triangles.Length; t += 3)
-            {
-                int a = triangles[t], b = triangles[t + 1], c = triangles[t + 2];
-                if (protectedGroups[a] || protectedGroups[b] || protectedGroups[c]) continue;
-                var da = transferred ? Vector3.zero : original[a];
-                var db = transferred ? Vector3.zero : original[b];
-                var dc = transferred ? Vector3.zero : original[c];
-                var pa = basis[a] + da; var pb = basis[b] + db; var pc = basis[c] + dc;
-                var normal = Vector3.Cross(pb - pa, pc - pa);
-                if (normal.sqrMagnitude < 1e-16f) continue;
-                limits.faces.Add((a, b, c, da, db, dc, normal, normal.sqrMagnitude * .1f));
-            }
-            limits.moved = new long[original.Length];
-            limits.edgeTested = new long[limits.edges.Count];
-            limits.faceTested = new long[limits.faces.Count];
-            for (int g = 0; g < original.Length; g++) limits.moved[g] = ++limits.clock;
-            return limits;
-        }
-
-        private void Regularize(Vector3[] deltas, Vector3[] original, bool transferred, RegularizationLimits limits)
-        {
-            // What moved since the last regularization (the passes between them).
-            var moved = limits.moved;
-            if (limits.left == null) limits.left = new Vector3[deltas.Length];
-            else
-                for (int g = 0; g < deltas.Length; g++)
-                {
-                    // Exactly (Vector3's own != lets moves under 0.01 mm through).
-                    Vector3 d = deltas[g], l = limits.left[g];
-                    if (d.x != l.x || d.y != l.y || d.z != l.z) moved[g] = ++limits.clock;
-                }
-            // Bound the spatial gradient of the extra displacement. Short cuff/lining edges must
-            // share the motion of their neighbours instead of being stretched into sharp spikes.
-            for (int pass = 0; pass < 12; pass++)
-            {
-                bool adjusted = false;
-                for (int e = 0; e < limits.edges.Count; e++)
-                    {
-                        var edge = limits.edges[e];
-                        int a = edge.a, b = edge.b;
-                        long tested = limits.edgeTested[e];
-                        if (moved[a] < tested && moved[b] < tested) continue;
-                        limits.edgeTested[e] = ++limits.clock;
-                        var da = deltas[a] - original[a]; var db = deltas[b] - original[b];
-                        var difference = da - db;
-                        float max = edge.maximum;
-                        if (difference.magnitude <= max) continue;
-                        var excess = difference - Vector3.ClampMagnitude(difference, max);
-                        bool fixedA = protectedGroups[a], fixedB = protectedGroups[b];
-                        if (fixedA && fixedB) continue;
-                        if (excess.sqrMagnitude > 0) adjusted = true;
-                        if (!fixedA) { deltas[a] -= excess * (fixedB ? 1 : .5f); moved[a] = ++limits.clock; }
-                        if (!fixedB) { deltas[b] += excess * (fixedA ? 1 : .5f); moved[b] = ++limits.clock; }
-                    }
-                if (!transferred)
-                    for (int g = 0; g < deltas.Length; g++)
-                    {
-                        var d = deltas[g] - original[g];
-                        float inward = Vector3.Dot(d, outward[g]);
-                        if (inward < 0) { deltas[g] -= outward[g] * inward; adjusted = true; moved[g] = ++limits.clock; }
-                    }
-                // Once a complete pass changes nothing, the remaining identical passes cannot help.
-                if (!adjusted) break;
-            }
-            // Keep the orientation of even very narrow folded hems. A bounded edge gradient alone
-            // is insufficient for a nearly collinear triangle.
-            for (int pass = 0; pass < 24; pass++)
-            {
-                bool changed = false;
-                for (int f = 0; f < limits.faces.Count; f++)
-                {
-                    var face = limits.faces[f];
-                    int a = face.a, b = face.b, c = face.c;
-                    long tested = limits.faceTested[f];
-                    if (moved[a] < tested && moved[b] < tested && moved[c] < tested) continue;
-                    limits.faceTested[f] = ++limits.clock;
-                    var da = face.da; var db = face.db; var dc = face.dc;
-                    var candidate = Vector3.Cross(basis[b] + deltas[b] - basis[a] - deltas[a], basis[c] + deltas[c] - basis[a] - deltas[a]);
-                    if (Vector3.Dot(face.normal, candidate) >= face.minimum) continue;
-                    // Relax differential motion around the triangle's translated centre. Resetting
-                    // towards the old position undoes its escape from the body on every iteration.
-                    var carry = (deltas[a] - da + deltas[b] - db + deltas[c] - dc) / 3f;
-                    deltas[a] = Vector3.Lerp(da + carry, deltas[a], .5f);
-                    deltas[b] = Vector3.Lerp(db + carry, deltas[b], .5f);
-                    deltas[c] = Vector3.Lerp(dc + carry, deltas[c], .5f);
-                    moved[a] = ++limits.clock;
-                    moved[b] = ++limits.clock;
-                    moved[c] = ++limits.clock;
-                    changed = true;
-                }
-                if (!changed) break;
-            }
-            Array.Copy(deltas, limits.left, deltas.Length);
         }
     }
 }

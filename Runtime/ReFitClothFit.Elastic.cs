@@ -914,7 +914,7 @@ namespace Orbiters.ReFit
             return standing;
         }
 
-        private static float[] SkinArea(MeshSnapshot body)
+        internal static float[] SkinArea(MeshSnapshot body)
         {
             var area = new float[body.worldVertices.Length];
             for (int t = 0; t + 2 < body.triangles.Length; t += 3)

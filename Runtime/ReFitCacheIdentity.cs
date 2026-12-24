@@ -26,7 +26,7 @@ namespace Orbiters.ReFit
         /// 21: that fit from coarse to fine, parts of the body wholly over or under the fabric, shapes draped by it always, the earlier
         /// passes and their settings gone).
         /// </summary>
-        public const int Revision = 22;
+        public const int Revision = 23;
 
         public static string Renderer(SkinnedMeshRenderer renderer, bool includeShapes)
         {

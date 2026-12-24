@@ -30,25 +30,28 @@ namespace Orbiters.ReFit.Editor.Tests
             if (!ReFitSurfaceCoverage.LimitedWarning("Flex", "the shirt", .0004f).StartsWith($"Flex: clothing remains only {.4f:F2}mm from the shirt", StringComparison.Ordinal))
                 throw new Exception("Cloth at the surface it covers is not reported with the room it has left.");
             var body = Flat(9, 0);
-            // 75mm inside the garment worn under it: the 80mm correction budget brings it 5mm out, short of the room but not clipping.
-            var inside = Flat(5, -.075f);
-            var primary = new Vector3[inside.GroupCount];
-            var report = new ReFitReport();
-            ReFitSurfaceCoverage.RepairPrimary(inside, body, primary, null, null, report, null, "Shirt", false);
-            if (primary.Any(d => Mathf.Abs(d.z - .08f) > .0001f)) throw new Exception("The coverage fixture no longer ends 5mm out of the body.");
-            if (!report.messages.Any(m => m.code == "surface-coverage") || report.messages.Any(m => m.code == "surface-coverage-limited"))
-                throw new Exception("Cloth outside the body with less room than targeted was reported as clipping. " + string.Join("\n", report.messages));
-            // A shape moving the skin 100mm through cloth 10mm over it: the budget leaves the cloth 10mm under the skin.
             var cloth = Flat(5, .01f);
             var coverage = ReFitSurfaceCoverage.Build(cloth, body, null, null, null, null, "Shirt", false)
                 ?? throw new Exception("The coverage fixture found no support.");
-            var motion = Enumerable.Repeat(Vector3.forward * .1f, body.worldVertices.Length).ToArray();
-            report = new ReFitReport();
-            coverage.Apply(body, motion, new Vector3[cloth.GroupCount], new Vector3[cloth.GroupCount], report, "Flex");
+            // A shape moving the skin 87mm through cloth 10mm over it: the 80mm budget leaves it 3mm out, short of its room but not clipping.
+            var report = Flex(.087f, out var moved);
+            if (moved.Any(d => Mathf.Abs(d.z - .08f) > .0001f)) throw new Exception("The coverage fixture no longer ends 3mm out of the body.");
+            if (!report.messages.Any(m => m.code == "surface-coverage") || report.messages.Any(m => m.code == "surface-coverage-limited"))
+                throw new Exception("Cloth outside the body with less room than targeted was reported as clipping. " + string.Join("\n", report.messages));
+            // 100mm: the budget leaves the cloth 10mm under the skin.
+            report = Flex(.1f, out _);
             var warning = report.messages.FirstOrDefault(m => m.code == "surface-coverage-limited");
             string expected = $"Flex: clothing remains {10f:F2}mm under inner garment 'Shirt'";
             if (warning == null || !warning.text.StartsWith(expected, StringComparison.Ordinal))
                 throw new Exception($"Cloth left inside the garment it covers was not reported as '{expected}'. " + string.Join("\n", report.messages));
+
+            ReFitReport Flex(float far, out Vector3[] motion)
+            {
+                var messages = new ReFitReport();
+                motion = new Vector3[cloth.GroupCount];
+                coverage.Apply(body, Enumerable.Repeat(Vector3.forward * far, body.worldVertices.Length).ToArray(), motion, new Vector3[cloth.GroupCount], messages, "Flex");
+                return messages;
+            }
         }
 
         // A flat square facing +z as an in-memory snapshot, one welding group per vertex.

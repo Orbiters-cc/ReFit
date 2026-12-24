@@ -206,7 +206,9 @@ too, so a single-sided fluff card encloses nothing) is left out of every target 
 
 **Garments worn under it** (`ReFitSurfaceCoverage`). The fit knows the body; a jacket must also lie over the shirt already
 fitted. Fabric of the garment that lay over the inner one as made is moved out of it where it came under, by the least room,
-the correction regularized over the fabric; closed rings (`ReFitTubeField`, which only finds them) and, of clothing made
+the fabric giving way as one elastic surface as in the fit (`ReFitElasticCloth`, more taut: loose, a collar's edge past
+the last contact stood out from it). A point more than 6 cm inside the inner garment stands in an opening of it (a collar in
+a neck), not under its fabric. Closed rings (`ReFitTubeField`, which only finds them) and, of clothing made
 for another body, the separate pieces up to an eighth of the garment (a belt, its loops and buckle) follow the fabric under
 each part of them. A fit made with the coverage records it, and shapes added to it later are draped the same way. Of
 clothing made for another body, fabric of one leg or arm (the limb of the source it lay over as made, away from its

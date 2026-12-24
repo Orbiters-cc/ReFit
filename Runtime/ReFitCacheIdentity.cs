@@ -24,9 +24,9 @@ namespace Orbiters.ReFit
         /// 19: every hierarchy query is the Toolkit's (one triangle routine, filters run by Burst); 20: the cloth fit solved as one
         /// elastic surface with contacts, resized clothing around its own body first, clothing covering its own body fitted the same way;
         /// 21: that fit from coarse to fine, parts of the body wholly over or under the fabric, shapes draped by it always, the earlier
-        /// passes and their settings gone).
+        /// passes and their settings gone; 24: the skin weights are those of the skin under the clothing as fitted).
         /// </summary>
-        public const int Revision = 23;
+        public const int Revision = 24;
 
         public static string Renderer(SkinnedMeshRenderer renderer, bool includeShapes)
         {

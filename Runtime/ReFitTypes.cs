@@ -39,13 +39,6 @@ namespace Orbiters.ReFit
         public bool keepRigidPiecesOnBody;
 
         /// <summary>
-        /// Skin weights, when the armature is replaced: the change of skinning between the bodies, known where the clothing lies
-        /// on the skin (and known to be none where it stands far off it), is filled in smoothly for the clothing between them
-        /// and for points without a match (weight inpainting), instead of fading with the distance and stopping where a
-        /// match is missing.
-        /// </summary>
-        public bool inpaintSkinningChange = true;
-        /// <summary>
         /// The clothing covers the body it is fitted to (clothing from a different avatar base, or sinking into the body it was
         /// placed on): fitted also where both bodies are one, over the outside of the target only, and over the garments worn under it.
         /// </summary>
@@ -68,14 +61,12 @@ namespace Orbiters.ReFit
         public float maxNormalAngle = 80f;
         /// <summary>Reject bindings between incompatible body regions (e.g. left leg vs right leg, arm vs leg) using humanoid bone weights.</summary>
         public bool filterByBoneRegion = true;
-        /// <summary>Project the target body's skin weights onto the asset (only used when the armature is replaced).</summary>
+        /// <summary>The clothing moves as the target's skin under it: its skin weights, on the target's bones or on its own (mesh refits; see <see cref="WeightTransfer"/>).</summary>
         public bool transferWeights = true;
         /// <summary>Replace the asset's bones with the target avatar's bones (MeshToMesh / MeshAndBlendshape modes).</summary>
         public bool replaceArmature = true;
-        /// <summary>Vertices mostly weighted to bones that have no equivalent on the target (skirt/physics bones, buttons...) keep their original weights, and those bones are preserved.</summary>
+        /// <summary>Weights on bones that have no equivalent on the target (skirt or hood physics...) stay as they are; the skin's weights share out the rest.</summary>
         public bool keepExtraBoneVertices = true;
-        /// <summary>Fraction of skin weight on unmapped bones above which a vertex keeps its original weights.</summary>
-        [Range(0f, 1f)] public float extraBoneWeightThreshold = 0.4f;
         /// <summary>Name of the generated blendshape carrying the mesh deformation.</summary>
         public string blendshapeName = "refit";
         /// <summary>
@@ -252,7 +243,7 @@ namespace Orbiters.ReFit
         public string source;
     }
 
-    /// <summary>How a vertex/group skin weight was selected during armature replacement.</summary>
+    /// <summary>How a vertex got its skin weights (<see cref="WeightTransfer"/>).</summary>
     public enum ReFitWeightDecision
     {
         None,

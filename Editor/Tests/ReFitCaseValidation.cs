@@ -407,7 +407,7 @@ namespace Orbiters.ReFit.Editor.Tests
                     sourceAvatar = (setup.sameBody ? target : source).transform.root.gameObject, targetAvatar = target.transform.root.gameObject,
                     sourceBodyRenderer = toolkit ? source : null, targetBodyRenderer = toolkit ? target : null,
                     targetBlendshapes = setup.shapes.Count > 0 ? new List<string>(setup.shapes) : null,
-                    settings = new ReFitSettings { replaceArmature = replaceArmature, transferWeights = replaceArmature, savePrefab = false,
+                    settings = new ReFitSettings { replaceArmature = replaceArmature, savePrefab = false,
                         prefixTransferredShapes = !toolkit, captureProjectionDebug = true, maxProjectionDebugGroups = 0,
                         coverDifferentBaseBody = setup.coverDifferentBaseBody ||
                                                  Orbiters.Toolkit.Editor.VRChat.Refit.ClothingCoverage.Eligible(attachment, renderer ?? clothing) },
@@ -513,8 +513,7 @@ namespace Orbiters.ReFit.Editor.Tests
                     var outputBones = OutputBones(comp, fixture);
                     lines.Add(Bindings(comp, fixture.clothing));
                     lines.Add("authored " + WeightSides(fixture.clothing.sharedMesh, fixture.clothing.bones, fixture.clothing, out _, out _));
-                    if (comp.armatureReplaced)
-                        lines.Add("fitted " + WeightSides(comp.mesh, outputBones, fixture.clothing, out result.weightTears, out result.oppositeLegShare));
+                    lines.Add("fitted " + WeightSides(comp.mesh, outputBones, fixture.clothing, out result.weightTears, out result.oppositeLegShare));
                     lines.Add(BodyCorrespondence(fixture));
                     lines.Add("target " + Enclosed(fixture.target) + "; source " + Enclosed(fixture.source));
                     var shapeName = comp.secondaryShapeNames?.FirstOrDefault();
@@ -564,6 +563,7 @@ namespace Orbiters.ReFit.Editor.Tests
                         }
                     }
 
+                    var links = FollowAtRest(fixture);
                     foreach (string pose in new[] { "rest", "spread", "crouch" })
                     {
                         yield return null;
@@ -575,6 +575,8 @@ namespace Orbiters.ReFit.Editor.Tests
                             var body = Bake(fixture.target, fixture.target.sharedMesh, fixture.target.bones, bodyWeights); owned.Add(body);
                             var sourceBody = Bake(fixture.source, fixture.source.sharedMesh, fixture.source.bones, setup.wornShapes); owned.Add(sourceBody);
                             var original = Bake(fixture.clothing, fixture.clothing.sharedMesh, fixture.clothing.bones, none); owned.Add(original);
+                            // The clothing as made turns with its own rig, over the body it was made for; refitted, it follows the avatar.
+                            if (pose != "rest") foreach (var link in links) link.Apply();
                             var fitted = Bake(fixture.clothing, comp.mesh, outputBones, Mirrored(comp, bodyWeights, null)); owned.Add(fitted);
                             var metrics = Measure(sourceBody, original, body, fitted, out string text);
                             metrics.under3mm = Under(body, fitted, out metrics.underWorstMm);
@@ -677,7 +679,11 @@ namespace Orbiters.ReFit.Editor.Tests
                                 if (fits) Render(label + "-shape-" + pose, shapedBody, shaped, fixture, setup);
                             }
                         }
-                        finally { foreach (var pair in restore) pair.Key.localRotation = pair.Value; }
+                        finally
+                        {
+                            foreach (var pair in restore) pair.Key.localRotation = pair.Value;
+                            if (pose != "rest") foreach (var link in links) link.Apply();
+                        }
                     }
                 }
                 finally { foreach (var o in owned) if (o != null) Object.DestroyImmediate(o); }
@@ -1115,6 +1121,19 @@ namespace Orbiters.ReFit.Editor.Tests
                     else t.rotation = Quaternion.AngleAxis(100f, root.right) * t.rotation;
                 }
             return restore;
+        }
+
+        // How the bones of clothing My Avatar put on follow the avatar's (the build's links), each held where it lies at rest,
+        // parents first. Resized, its joints do not stand at the avatar's: turned there, thighs came through whole trousers that
+        // never do so in play. The other cases' own rigs turn as they are.
+        private static List<Orbiters.Toolkit.Editor.VRChat.Attachments.FollowLink> FollowAtRest(Fixture fixture)
+        {
+            if (!fixture.setup.placed) return new List<Orbiters.Toolkit.Editor.VRChat.Attachments.FollowLink>();
+            int Depth(Transform t) { int d = 0; for (; t != null; t = t.parent) d++; return d; }
+            return Orbiters.Toolkit.Editor.VRChat.Attachments.AttachmentFollow.Links(fixture.target.transform.root)
+                .Where(l => l.Follower != null && l.Target != null && l.Follower.IsChildOf(fixture.ClothingRoot)).OrderBy(l => Depth(l.Follower))
+                .Select(l => { l.Offset = Orbiters.Toolkit.Editor.VRChat.Attachments.AttachmentFollow.Current(l.Follower, l.Target); l.Scale = null; l.Blend = null; return l; })
+                .ToList();
         }
 
         internal static Mesh Bake(SkinnedMeshRenderer source, Mesh mesh, Transform[] bones, Dictionary<string, float> weights)

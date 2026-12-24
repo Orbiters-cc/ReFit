@@ -255,9 +255,6 @@ namespace Orbiters.ReFit.Editor.Tests
                 "Armature replacement materializes child-first bone plans without hierarchy drift",
                 ArmatureReplacement_ChildFirstPlan_MaterializesWithoutDrift);
             RunCase(failures,
-                "Weight transfer follows the bodies' skinning change within compatible regions",
-                WeightTransfer_FollowsBodySkinningChangeWithinCompatibleRegions);
-            RunCase(failures,
                 "Target-space accessory keeps source bone regions for projection filtering",
                 ProjectionDebug_TargetSpaceAccessoryClassifiesAssetRegions);
             RunCase(failures,
@@ -1941,80 +1938,6 @@ namespace Orbiters.ReFit.Editor.Tests
                     DestroyComputationMesh(comp);
                 }
             }
-        }
-
-        private static void WeightTransfer_FollowsBodySkinningChangeWithinCompatibleRegions()
-        {
-            // New bones: 0/1 left arm, 2/3 left leg, 4 right leg, 5 hips.
-            var boneRegions = new[]
-            {
-                BodyRegion.LeftArm, BodyRegion.LeftArm, BodyRegion.LeftLeg, BodyRegion.LeftLeg, BodyRegion.RightLeg, BodyRegion.Torso
-            };
-            var clothing = new[]
-            {
-                MakeWeight(0, 1f),          // arm vertex whose match moved onto a leg: a wrong match
-                MakeWeight(0, 1f),          // arm vertex where the target hands skin to the lower arm
-                MakeWeight(2, 1f),          // left-leg vertex matched to right-leg skin: a wrong match
-                MakeWeight(5, 1f),          // hips vertex where the target hands groin skin to the left thigh
-                MakeWeight(0, .7f, 1, .3f)  // both bodies agree: the creator's weights stay as authored
-            };
-            var sourceSkin = new[] { MakeWeight(0, 1f), MakeWeight(0, 1f), MakeWeight(2, 1f), MakeWeight(5, 1f), MakeWeight(1, 1f) };
-            var targetSkin = new[] { MakeWeight(3, 1f), MakeWeight(1, .6f, 0, .4f), MakeWeight(4, 1f), MakeWeight(5, .5f, 2, .5f), MakeWeight(1, 1f) };
-            int count = clothing.Length;
-            var asset = new MeshSnapshot
-            {
-                localVertices = new Vector3[count],
-                groupRep = new int[count],
-                groupOfVertex = new int[count],
-                groupAdjacency = new List<int>[count],
-                boneWeights = clothing,
-                rigid = false
-            };
-            var sourceBindings = new SurfaceBinding[count];
-            var targetBindings = new SurfaceBinding[count];
-            var triangles = new int[count * 3];
-            for (int i = 0; i < count; i++)
-            {
-                asset.groupRep[i] = i;
-                asset.groupOfVertex[i] = i;
-                asset.groupAdjacency[i] = new List<int>();
-                triangles[i * 3] = i; triangles[i * 3 + 1] = i; triangles[i * 3 + 2] = i;
-                sourceBindings[i] = Binding(new Vector3(1f, 0f, 0f), BodyRegion.Unknown);
-                sourceBindings[i].triangle = i;
-                targetBindings[i] = sourceBindings[i];
-            }
-            var source = new MeshSnapshot { triangles = triangles, boneWeights = sourceSkin, rigid = false };
-            var target = new MeshSnapshot { triangles = triangles, boneWeights = targetSkin, rigid = false };
-            var identity = new[] { 0, 1, 2, 3, 4, 5 };
-            var confidence = new float[count];
-            for (int i = 0; i < count; i++) confidence[i] = 1f;
-
-            var weights = WeightTransfer.Transfer(asset, source, sourceBindings, identity, target, targetBindings, identity,
-                confidence, identity, new bool[6], boneRegions, null, new ReFitSettings { keepExtraBoneVertices = false },
-                new ReFitReport(), out var debug);
-
-            AssertGreater(WeightOf(weights[0], 0), 0.99f,
-                "An arm vertex followed a change of skinning onto a leg instead of keeping its mapped arm weight.");
-            AssertTrue(debug.decisionsByVertex[0] == ReFitWeightDecision.Original,
-                $"Expected the arm/leg change to be rejected, got {debug.decisionsByVertex[0]}.");
-
-            AssertTrue(Mathf.Abs(WeightOf(weights[1], 1) - 0.6f) < 0.01f && Mathf.Abs(WeightOf(weights[1], 0) - 0.4f) < 0.01f,
-                $"An arm vertex did not follow the target's arm hand-over (got {WeightOf(weights[1], 0):0.###}/{WeightOf(weights[1], 1):0.###}).");
-            AssertTrue(debug.decisionsByVertex[1] == ReFitWeightDecision.Blended,
-                $"Expected the compatible arm change to be applied, got {debug.decisionsByVertex[1]}.");
-
-            AssertGreater(WeightOf(weights[2], 2), 0.99f,
-                "A left-leg vertex followed a change onto the right leg instead of keeping its mapped leg weight.");
-            AssertTrue(debug.decisionsByVertex[2] == ReFitWeightDecision.Original,
-                $"Expected the left/right leg change to be rejected, got {debug.decisionsByVertex[2]}.");
-
-            AssertTrue(Mathf.Abs(WeightOf(weights[3], 5) - 0.5f) < 0.01f && Mathf.Abs(WeightOf(weights[3], 2) - 0.5f) < 0.01f,
-                $"A hips vertex over groin skin did not follow the target's hips-to-thigh hand-over (got {WeightOf(weights[3], 5):0.###}/{WeightOf(weights[3], 2):0.###}).");
-
-            AssertTrue(Mathf.Abs(WeightOf(weights[4], 0) - 0.7f) < 0.001f && Mathf.Abs(WeightOf(weights[4], 1) - 0.3f) < 0.001f,
-                "Weights changed where both bodies' skinning agrees.");
-            AssertTrue(debug.decisionsByVertex[4] == ReFitWeightDecision.Original,
-                $"Expected unchanged clothing weights where the bodies agree, got {debug.decisionsByVertex[4]}.");
         }
 
         private static void ArmatureReplacement_LeafTailPrefersShinOverFoot()
@@ -4608,21 +4531,6 @@ namespace Orbiters.ReFit.Editor.Tests
             for (int i = 0; i < parent.childCount; i++)
                 names.Add(parent.GetChild(i).name);
             return names.Count > 0 ? string.Join(", ", names.ToArray()) : "<none>";
-        }
-
-        private static SurfaceBinding Binding(Vector3 bary, BodyRegion hitRegion)
-        {
-            return new SurfaceBinding
-            {
-                valid = true,
-                triangle = 0,
-                bary = bary,
-                point = Vector3.zero,
-                distance = 0f,
-                requestedRegion = hitRegion,
-                hitRegion = hitRegion,
-                normalDot = 1f
-            };
         }
 
         private static void AssertRootBoneInRendererBones(SkinnedMeshRenderer renderer, string label)

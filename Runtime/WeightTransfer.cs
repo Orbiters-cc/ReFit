@@ -1,307 +1,271 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
+using Orbiters.Toolkit.Meshes;
 using UnityEngine;
 
 namespace Orbiters.ReFit
 {
     /// <summary>
-    /// Skin weights of a refitted asset on the target armature. The clothing's own weights, mapped onto the target bones,
-    /// follow the change of skinning between the two bodies at the points each clothing vertex is matched to: where the
-    /// target hands the hip skin over to a thigh, the clothing over it does too, and where both bodies agree the creator's
-    /// weights stay exactly as authored. Vertices mostly driven by "extra" bones (skirt/physics bones, props...) keep their
-    /// original weights. All indices in the produced weights refer to the new combined bone list built by the engine.
+    /// Skin weights of a refitted garment: it moves as the skin it lies on. Fabric whose weights equal those of the skin under it
+    /// keeps its distance to it in every pose; the weights its creator gave it are those of the body it was made for (hips far
+    /// down the thighs, a knee elsewhere) and the target's skin came through it as soon as it moved.
+    /// <para>So each point takes the weights of the target's skin under it as fitted, evened out over the fabric
+    /// (<see cref="WeightDiffusion"/>) about as far as it stands off the skin. Which limb it belongs to its creator's weights do
+    /// tell: a trouser leg reaching over to the other thigh never takes that one's. Cloth that hangs loose keeps the weights it was
+    /// made with: what stands far off the body, and off a limb it does not go around (a jacket's hem over the thighs, a cape). So
+    /// do bones the body has no equivalent of (skirt or hood physics), and pieces their creator moves as one (a button, a
+    /// buckle), which move as the fabric they sit on.</para>
     /// </summary>
     public static class WeightTransfer
     {
-        // Light smoothing of the per-group change over the clothing's own surface: neighbors matched to neighboring skin
-        // must not tear apart in a pose because their matches fell on either side of a body triangle edge.
-        private const int ChangeSmoothingIterations = 2;
-        private const float ChangeSmoothingStrength = 0.5f;
-        // Weight the change may move onto a limb the clothing vertex does not belong to before the whole change is
-        // treated as a wrong match (a left-leg strap matched to right-leg skin).
-        private const float IncompatibleChangeTolerance = 0.05f;
-        // Smaller changes are rounding; the vertex reports its original weights.
-        private const float ChangeEpsilon = 0.01f;
-        // Clothing on the skin follows the skin's change fully; clothing standing this far off it (a pouch, a hood, a
-        // skirt panel) keeps the weights its creator gave it, so it moves as designed instead of being dragged by the skin.
-        private const float SkinContactFull = 0.01f;
-        private const float SkinContactNone = 0.04f;
+        // How far off the skin fabric follows it fully, and from where it hangs loose: off a limb it does not go around, off the rest.
+        private const float LimbWorn = .02f, LimbLoose = .06f, BodyWorn = .05f, BodyLoose = .1f;
+        // The length weights are evened out over: the fabric's distance to the skin, between these.
+        private const float LeastLength = .004f, MostLength = .03f;
+        // Skin faces the fabric over it: at least this dot product. Fabric that meets none within a little more than the nearest
+        // skin (a lining, a fold) takes the nearest, and its surroundings count more.
+        private const float Facing = .2f, FacingReach = 2f, FacingSlack = .02f, PoorTrust = .1f;
+        private const float Reach = .5f;
+        // Fabric with more than this share of its weight on a limb belongs to it, and skin with half of its own.
+        private const float FabricOnLimb = .1f, SkinOnLimb = .5f;
+        // Fabric goes around a limb when no gap around the limb's bone is wider than this, over at least so many points.
+        private const float WidestGap = 90f;
+        private const int LeastAround = 8;
+        // A piece whose weights differ by no more than this is moved as one, with the fabric within PieceReach of it.
+        private const float OnePiece = .02f, PieceReach = .015f;
+        // Smaller changes are rounding: the vertex reports its original weights.
+        private const float ChangeEpsilon = .01f;
+        private const int FirstLimb = (int)BodyRegion.LeftArm, Limbs = 4;
 
-        /// <param name="asset">Asset snapshot (original weights / groups).</param>
-        /// <param name="sourceBody">Body the asset was made for, at rest.</param>
-        /// <param name="sourceBindings">Per-group match on <paramref name="sourceBody"/>.</param>
-        /// <param name="sourceBoneToNew">Maps a source body bone index to the new bone list (-1 when unrepresented).</param>
-        /// <param name="targetBody">Target body snapshot.</param>
-        /// <param name="targetBindings">Per-group match on the target body: the same anatomical point as the source match.</param>
-        /// <param name="targetBoneToNew">Maps a target body bone index to the new bone list.</param>
-        /// <param name="groupConfidence">0..1 per group (distance falloff), further reduced for clothing standing off the skin.</param>
-        /// <param name="assetBoneToNew">Maps an asset bone index to the new bone list (-1 when unresolvable).</param>
-        /// <param name="assetBoneIsExtra">True for asset bones kept as-is (no target equivalent).</param>
-        public static BoneWeight[] Transfer(
-            MeshSnapshot asset,
-            MeshSnapshot sourceBody, SurfaceBinding[] sourceBindings, int[] sourceBoneToNew,
-            MeshSnapshot targetBody, SurfaceBinding[] targetBindings, int[] targetBoneToNew,
-            float[] groupConfidence, int[] assetBoneToNew, bool[] assetBoneIsExtra,
-            BodyRegion[] newBoneRegions, BodyRegion[] assetGroupRegions,
-            ReFitSettings settings, ReFitReport report, out ReFitWeightTransferDebugInfo debug)
+        /// <summary>The body the clothing is worn on.</summary>
+        internal sealed class Wearer
         {
-            int vertexCount = asset.localVertices.Length;
-            int groupCount = asset.GroupCount;
-            int boneCount = newBoneRegions != null ? newBoneRegions.Length : 0;
+            public MeshSnapshot body;
+            public MeshBvh index;
+            /// <summary>Per body bone, the clothing bone that moves as it does (-1: none), and its region, an arm starting at the upper arm.</summary>
+            public int[] boneToNew;
+            public BodyRegion[] boneRegions;
+            /// <summary>Per clothing bone, the region of the body bone it stands for (unknown: none).</summary>
+            public BodyRegion[] assetBoneRegions;
+            /// <summary>Clothing bones the body has no equivalent of.</summary>
+            public bool[] assetBoneIsExtra;
+            /// <summary>The limbs' segments, joint to joint.</summary>
+            public List<(BodyRegion limb, Vector3 from, Vector3 to)> segments;
+        }
+
+        /// <param name="asset">The clothing as authored.</param>
+        /// <param name="motion">Per welded group, the world motion of the fit.</param>
+        /// <param name="wearer">The body under it as fitted.</param>
+        /// <param name="assetBoneToNew">Maps an asset bone to the produced weights' bone list (-1: none).</param>
+        /// <param name="newBoneCount">Length of the produced weights' bone list.</param>
+        internal static BoneWeight[] Transfer(MeshSnapshot asset, Vector3[] motion, Wearer wearer, int[] assetBoneToNew, int newBoneCount,
+            bool keepExtraBones, ReFitReport report, CancellationToken cancellation, out ReFitWeightTransferDebugInfo debug)
+        {
+            int groupCount = asset.GroupCount, vertexCount = asset.localVertices.Length;
+            var positions = new Vector3[groupCount];
+            for (int g = 0; g < groupCount; g++) positions[g] = asset.worldVertices[asset.groupRep[g]] + motion[g];
+            var triangles = GroupTriangles(asset);
+            var pieceOf = Pieces(asset, out int pieceCount);
+
+            // The creator's weights on the bones the body has too (own, adding up to 1) and the share on bones of the clothing only.
+            var authored = new Influences[groupCount];
+            var own = new Influences[groupCount];
+            var extraShare = new float[groupCount];
+            bool skinned = !asset.rigid && asset.boneWeights != null && asset.boneWeights.Length == vertexCount;
+            for (int g = 0; skinned && g < groupCount; g++)
+            {
+                var w = asset.boneWeights[asset.groupRep[g]];
+                authored[g] = Influences.Of(w, assetBoneToNew);
+                own[g] = keepExtraBones ? Influences.Of(w, assetBoneToNew, wearer.assetBoneIsExtra) : authored[g];
+                float total = authored[g].Total;
+                extraShare[g] = total > 1e-6f ? Mathf.Clamp01(1f - own[g].Total / total) : 0f;
+                authored[g].Normalize();
+                own[g].Normalize();
+            }
+
+            // The skin under each point.
+            var hits = new MeshBvh.Hit[groupCount];
+            var facing = new bool[groupCount];
+            var limbShares = new float[groupCount * Limbs];
+            var faceNormals = wearer.body.KnownFaceNormals();
+            var skinLimbs = SkinLimbs(wearer);
+            Parallel.For(0, groupCount, g =>
+            {
+                var ofItsLimb = TriangleRule.All.InMasks(skinLimbs, skinned ? FabricLimbs(asset.boneWeights[asset.groupRep[g]], wearer.assetBoneRegions) : 0);
+                var nearest = wearer.index.ClosestPoint(positions[g], Reach, ofItsLimb);
+                if (!nearest.Found) return;
+                var faced = wearer.index.ClosestPoint(positions[g], Mathf.Min(Reach, nearest.Distance * FacingReach + FacingSlack),
+                    ofItsLimb.Facing(faceNormals, asset.worldNormals[asset.groupRep[g]], Facing));
+                facing[g] = faced.Found;
+                hits[g] = faced.Found ? faced : nearest;
+                AddSkin(wearer, hits[g], (bone, weight) =>
+                {
+                    int limb = (int)wearer.boneRegions[bone] - FirstLimb;
+                    if (limb >= 0 && limb < Limbs) limbShares[g * Limbs + limb] += weight;
+                });
+            });
+            cancellation.ThrowIfCancellationRequested();
+            var around = GoesAround(wearer, positions, pieceOf, pieceCount, limbShares);
+
+            // Each point's weights before they are evened out: the skin's where the fabric is worn, the creator's where it is loose.
+            var given = new Influences[groupCount];
+            var lengths = new float[groupCount];
+            var trust = new float[groupCount];
+            var openEdge = new bool[groupCount];
+            GroupGraph.OfTriangles(triangles, groupCount, openEdge);
+            int loose = 0;
+            Parallel.For(0, groupCount, () => 0, (g, _, looseHere) =>
+            {
+                lengths[g] = LeastLength;
+                trust[g] = 1f;
+                given[g] = own[g];
+                var hit = hits[g];
+                if (!hit.Found) return looseHere + 1;
+                if (!facing[g]) trust[g] = PoorTrust;
+                // Evened out, an open edge would lean to its own side of it: the two sides of a fly or a slit would part.
+                if (!facing[g] || !openEdge[g]) lengths[g] = Mathf.Clamp(hit.Distance, LeastLength, MostLength);
+                if (own[g].IsEmpty) { given[g] = SkinWeights(wearer, hit); return looseHere; }
+                float offLimb = Mathf.InverseLerp(LimbWorn, LimbLoose, hit.Distance), offBody = Mathf.InverseLerp(BodyWorn, BodyLoose, hit.Distance);
+                float wrapped = 0f;
+                for (int limb = 0; limb < Limbs; limb++) if (around[pieceOf[g] * Limbs + limb]) wrapped += limbShares[g * Limbs + limb];
+                float worn = 1f - offBody * (1f - Mathf.Clamp01(wrapped));
+                var mix = new Influences();
+                AddSkin(wearer, hit, (bone, weight) =>
+                {
+                    int limb = (int)wearer.boneRegions[bone] - FirstLimb;
+                    bool open = limb >= 0 && limb < Limbs && !around[pieceOf[g] * Limbs + limb];
+                    mix.Add(wearer.boneToNew[bone], weight * worn * (open ? 1f - offLimb : 1f));
+                });
+                float kept = Mathf.Max(0f, 1f - mix.Total);
+                mix.Add(own[g], kept);
+                mix.Normalize();
+                given[g] = mix;
+                lengths[g] = Mathf.Lerp(lengths[g], LeastLength, kept);
+                return looseHere + (kept > .5f ? 1 : 0);
+            }, count => Interlocked.Add(ref loose, count));
+            cancellation.ThrowIfCancellationRequested();
+
+            // Evened out, a bone at a time.
+            var used = new bool[newBoneCount];
+            foreach (var influences in given) influences.Mark(used);
+            var bones = new List<int>();
+            for (int b = 0; b < newBoneCount; b++) if (used[b]) bones.Add(b);
+            var diffusion = new WeightDiffusion(positions, triangles, lengths, trust);
+            var fields = new double[bones.Count][];
+            int unconverged = 0;
+            Parallel.For(0, bones.Count, k =>
+            {
+                var field = new double[groupCount];
+                for (int g = 0; g < groupCount; g++) field[g] = given[g][bones[k]];
+                if (!diffusion.Solve(field)) Interlocked.Increment(ref unconverged);
+                fields[k] = field;
+            });
+            cancellation.ThrowIfCancellationRequested();
+
+            var final = new BoneWeight[groupCount];
+            Parallel.For(0, groupCount, g =>
+            {
+                var sum = new Influences();
+                for (int k = 0; k < bones.Count; k++) sum.Add(bones[k], (float)fields[k][g]);
+                sum.Normalize();
+                if (extraShare[g] > 0f)
+                {
+                    var mixed = new Influences();
+                    mixed.Add(sum, 1f - extraShare[g]);
+                    mixed.Add(Influences.Of(asset.boneWeights[asset.groupRep[g]], assetBoneToNew, wearer.assetBoneIsExtra, true).Normalized(), extraShare[g]);
+                    sum = mixed;
+                }
+                final[g] = sum.IsEmpty ? new BoneWeight { boneIndex0 = 0, weight0 = 1f } : sum.TopFour();
+            });
+            int whole = KeepPiecesWhole(positions, triangles, pieceOf, pieceCount, authored, final);
+
+            // Back to the vertices, and what became of each (debug view).
             var result = new BoneWeight[vertexCount];
             debug = new ReFitWeightTransferDebugInfo
             {
-                projectedByGroup = new BoneWeight[groupCount],
-                projectedValidByGroup = new bool[groupCount],
-                originalByVertex = new BoneWeight[vertexCount],
-                originalValidByVertex = new bool[vertexCount],
-                finalByVertex = result,
-                decisionsByVertex = new ReFitWeightDecision[vertexCount]
+                projectedByGroup = new BoneWeight[groupCount], projectedValidByGroup = new bool[groupCount],
+                originalByVertex = new BoneWeight[vertexCount], originalValidByVertex = new bool[vertexCount],
+                finalByVertex = result, decisionsByVertex = new ReFitWeightDecision[vertexCount]
             };
-
-            // The target body's weights at each match: the debug view, and the weights of vertices without mapped ones.
-            var projected = new BoneWeight[groupCount];
-            var projectedOk = new bool[groupCount];
-            for (int g = 0; g < groupCount; g++)
+            var info = debug;
+            var originals = new BoneWeight[groupCount];
+            var decisions = new ReFitWeightDecision[groupCount];
+            var moved = new bool[groupCount];
+            Parallel.For(0, groupCount, g =>
             {
-                projectedOk[g] = TryProjectGroup(targetBody, targetBindings[g], targetBoneToNew, out projected[g]);
-                debug.projectedByGroup[g] = projected[g];
-                debug.projectedValidByGroup[g] = projectedOk[g];
-            }
-
-            var change = BuildChange(asset, sourceBody, sourceBindings, sourceBoneToNew, targetBody, targetBindings,
-                targetBoneToNew, groupConfidence, boneCount, settings.inpaintSkinningChange, report, out var hasChange);
-
-            int kept = 0, adjusted = 0, unchanged = 0, rejected = 0, projectedCount = 0, fallback = 0;
-            bool hasOriginal = !asset.rigid && asset.boneWeights != null && asset.boneWeights.Length == vertexCount;
-            var blended = new Dictionary<int, float>(16);
+                if (hits[g].Found)
+                {
+                    info.projectedByGroup[g] = SkinWeights(wearer, hits[g]).TopFour();
+                    info.projectedValidByGroup[g] = true;
+                }
+                if (authored[g].IsEmpty)
+                {
+                    decisions[g] = hits[g].Found ? ReFitWeightDecision.Projected : ReFitWeightDecision.Fallback;
+                    return;
+                }
+                originals[g] = authored[g].TopFour();
+                moved[g] = authored[g].Difference(Influences.Of(final[g])) > ChangeEpsilon;
+                decisions[g] = extraShare[g] > .5f ? ReFitWeightDecision.ExtraPreserved
+                    : moved[g] ? ReFitWeightDecision.Blended : ReFitWeightDecision.Original;
+            });
+            int followed = 0;
             for (int i = 0; i < vertexCount; i++)
             {
                 int g = asset.groupOfVertex[i];
-                BoneWeight original = default;
-                bool originalOk = hasOriginal && TryRemapOriginal(asset.boneWeights[i], assetBoneToNew, out original);
-                if (originalOk)
-                {
-                    debug.originalByVertex[i] = original;
-                    debug.originalValidByVertex[i] = true;
-                }
-
-                if (hasOriginal && settings.keepExtraBoneVertices && originalOk &&
-                    ExtraFraction(asset.boneWeights[i], assetBoneIsExtra) >= settings.extraBoneWeightThreshold)
-                {
-                    result[i] = original;
-                    debug.decisionsByVertex[i] = ReFitWeightDecision.ExtraPreserved;
-                    kept++;
-                    continue;
-                }
-
-                if (originalOk)
-                {
-                    if (!hasChange[g])
-                    {
-                        result[i] = original;
-                        debug.decisionsByVertex[i] = ReFitWeightDecision.Original;
-                        unchanged++;
-                        continue;
-                    }
-                    var region = DominantRegion(original, newBoneRegions);
-                    if (region == BodyRegion.Unknown && assetGroupRegions != null && g < assetGroupRegions.Length)
-                        region = assetGroupRegions[g];
-                    var own = change[g];
-                    float incompatible = 0f, moved = 0f;
-                    for (int k = 0; k < own.bones.Length; k++)
-                    {
-                        float c = own.values[k];
-                        if (c > 0f && !LimbCompatible(region, newBoneRegions[own.bones[k]])) incompatible += c;
-                        moved += Mathf.Abs(c);
-                    }
-                    if (incompatible > IncompatibleChangeTolerance)
-                    {
-                        // The bodies' change here would move this clothing part onto another limb: a wrong match.
-                        result[i] = original;
-                        debug.decisionsByVertex[i] = ReFitWeightDecision.Original;
-                        rejected++;
-                        continue;
-                    }
-                    if (moved * 0.5f < ChangeEpsilon)
-                    {
-                        result[i] = original;
-                        debug.decisionsByVertex[i] = ReFitWeightDecision.Original;
-                        unchanged++;
-                        continue;
-                    }
-                    blended.Clear();
-                    AddWeight(blended, original.boneIndex0, original.weight0, boneCount);
-                    AddWeight(blended, original.boneIndex1, original.weight1, boneCount);
-                    AddWeight(blended, original.boneIndex2, original.weight2, boneCount);
-                    AddWeight(blended, original.boneIndex3, original.weight3, boneCount);
-                    for (int k = 0; k < own.bones.Length; k++)
-                    {
-                        int b = own.bones[k];
-                        float c = own.values[k];
-                        if (c > 0f && !LimbCompatible(region, newBoneRegions[b])) continue;
-                        blended.TryGetValue(b, out float weight);
-                        blended[b] = Mathf.Max(0f, weight + c);
-                    }
-                    if (TopFour(blended, out result[i]))
-                    {
-                        debug.decisionsByVertex[i] = ReFitWeightDecision.Blended;
-                        adjusted++;
-                    }
-                    else
-                    {
-                        result[i] = original;
-                        debug.decisionsByVertex[i] = ReFitWeightDecision.Original;
-                        unchanged++;
-                    }
-                    continue;
-                }
-
-                if (projectedOk[g])
-                {
-                    result[i] = projected[g];
-                    debug.decisionsByVertex[i] = ReFitWeightDecision.Projected;
-                    projectedCount++;
-                    continue;
-                }
-
-                result[i] = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
-                debug.decisionsByVertex[i] = ReFitWeightDecision.Fallback;
-                fallback++;
+                result[i] = final[g];
+                debug.originalByVertex[i] = originals[g];
+                debug.originalValidByVertex[i] = !authored[g].IsEmpty;
+                debug.decisionsByVertex[i] = decisions[g];
+                if (moved[g]) followed++;
             }
-
-            report?.Info("weights-transferred",
-                $"Skin weights: {adjusted} follow the bodies' change of skinning, {unchanged} kept from mapped clothing weights where the bodies agree, " +
-                $"{rejected} kept because the change would cross onto another limb, {projectedCount} projected from the target body (no mapped clothing weight), " +
-                $"{kept} kept on preserved bones, {fallback} fallback.");
+            report?.Info("weights-transferred", $"Skin weights: {followed} of {vertexCount} vertices now move as the skin under them; {loose} of {groupCount} " +
+                $"points hang loose and keep the weights they were made with; {whole} of {pieceCount} pieces move as one; {bones.Count} bones" +
+                (unconverged > 0 ? $", {unconverged} solves stopped at their limit" : "") + ".");
             return result;
         }
 
-        /// <summary>A group's change of skinning: the bones it involves (ascending) and their change. Most groups touch a few
-        /// bones of hundreds, so only those are kept (a dense table took groups x bones floats, hundreds of MB on large meshes).</summary>
-        private struct SparseChange
+        // Per body triangle, the limb it is on, or the rest of the body: one bit each, as FabricLimbs gives them.
+        private static int[] SkinLimbs(Wearer wearer)
         {
-            public static readonly SparseChange None = new SparseChange { bones = Array.Empty<int>(), values = Array.Empty<float>() };
-            public int[] bones;
-            public float[] values;
-
-            public static SparseChange From(Dictionary<int, float> entries)
+            var body = wearer.body;
+            var limbs = new int[body.triangles.Length / 3];
+            Parallel.For(0, limbs.Length, t =>
             {
-                if (entries.Count == 0) return None;
-                var bones = new int[entries.Count];
-                entries.Keys.CopyTo(bones, 0);
-                Array.Sort(bones);
-                var values = new float[bones.Length];
-                for (int k = 0; k < bones.Length; k++) values[k] = entries[bones[k]];
-                return new SparseChange { bones = bones, values = values };
-            }
+                Span<float> shares = stackalloc float[Limbs];
+                for (int corner = 0; corner < 3; corner++) AddLimbs(shares, body.boneWeights[body.triangles[t * 3 + corner]], wearer.boneRegions);
+                limbs[t] = 1 << Limbs;
+                for (int limb = 0; limb < Limbs; limb++) if (shares[limb] >= SkinOnLimb * 3f) limbs[t] = 1 << limb;
+            });
+            return limbs;
+        }
 
-            public float this[int bone]
+        // The limbs the creator put a point of the clothing on, and the rest of the body; 0 (all of it) when on none.
+        private static int FabricLimbs(in BoneWeight weight, BodyRegion[] boneRegions)
+        {
+            Span<float> shares = stackalloc float[Limbs];
+            AddLimbs(shares, weight, boneRegions);
+            int limbs = 0;
+            for (int limb = 0; limb < Limbs; limb++) if (shares[limb] > FabricOnLimb) limbs |= 1 << limb;
+            return limbs == 0 ? 0 : limbs | 1 << Limbs;
+        }
+
+        private static void AddLimbs(Span<float> shares, in BoneWeight weight, BodyRegion[] boneRegions)
+        {
+            Add(shares, weight.boneIndex0, weight.weight0);
+            Add(shares, weight.boneIndex1, weight.weight1);
+            Add(shares, weight.boneIndex2, weight.weight2);
+            Add(shares, weight.boneIndex3, weight.weight3);
+            void Add(Span<float> to, int bone, float share)
             {
-                get
-                {
-                    int k = Array.BinarySearch(bones, bone);
-                    return k >= 0 ? values[k] : 0f;
-                }
+                int limb = share > 0f ? (int)boneRegions[bone] - FirstLimb : -1;
+                if (limb >= 0 && limb < Limbs) to[limb] += share;
             }
         }
 
-        /// <summary>
-        /// Target minus source skinning (in the new bone list) at each group's matches, scaled by its confidence and
-        /// lightly smoothed over the clothing surface. Groups without both matches have no change.
-        /// </summary>
-        private static SparseChange[] BuildChange(MeshSnapshot asset, MeshSnapshot sourceBody, SurfaceBinding[] sourceBindings,
-            int[] sourceBoneToNew, MeshSnapshot targetBody, SurfaceBinding[] targetBindings, int[] targetBoneToNew,
-            float[] groupConfidence, int boneCount, bool inpaint, ReFitReport report, out bool[] hasChange)
+        private static int[] GroupTriangles(MeshSnapshot asset)
         {
-            int groupCount = asset.GroupCount;
-            var change = new SparseChange[groupCount];
-            for (int g = 0; g < groupCount; g++) change[g] = SparseChange.None;
-            var has = new bool[groupCount];
-            bool sourceSkinned = sourceBody != null && !sourceBody.rigid && sourceBody.boneWeights != null && sourceBody.boneWeights.Length > 0;
-            bool targetSkinned = targetBody != null && !targetBody.rigid && targetBody.boneWeights != null && targetBody.boneWeights.Length > 0;
-            if (boneCount > 0 && sourceSkinned && targetSkinned && sourceBindings != null && targetBindings != null)
-                Parallel.For(0, groupCount, () => new Dictionary<int, float>(24), (g, _, entries) =>
-                {
-                    float confidence = groupConfidence != null && g < groupConfidence.Length ? groupConfidence[g] : 1f;
-                    if (!sourceBindings[g].valid || !targetBindings[g].valid) return entries;
-                    // Inpainted: only clothing on the skin is known; what lies between it and the parts far off it is filled in.
-                    if (inpaint && sourceBindings[g].distance > SkinContactFull) return entries;
-                    confidence *= 1f - Mathf.Clamp01((sourceBindings[g].distance - SkinContactFull) / (SkinContactNone - SkinContactFull));
-                    if (confidence <= 0f) return entries;
-                    entries.Clear();
-                    AccumulateSkin(entries, boneCount, targetBody, targetBindings[g], targetBoneToNew, confidence);
-                    AccumulateSkin(entries, boneCount, sourceBody, sourceBindings[g], sourceBoneToNew, -confidence);
-                    change[g] = SparseChange.From(entries);
-                    has[g] = true;
-                    return entries;
-                }, _ => { });
-
-            if (inpaint && boneCount > 0 && sourceSkinned && targetSkinned && sourceBindings != null && targetBindings != null)
-                Inpaint(asset, sourceBindings, targetBindings, groupConfidence, change, has, report);
-
-            if (boneCount > 0)
-            {
-                var buffer = new SparseChange[groupCount];
-                for (int iteration = 0; iteration < ChangeSmoothingIterations; iteration++)
-                {
-                    var current = change;
-                    Parallel.For(0, groupCount, () => new Dictionary<int, float>(32), (g, _, entries) =>
-                    {
-                        if (!has[g]) { buffer[g] = current[g]; return entries; }
-                        int neighbors = 0;
-                        foreach (int n in asset.groupAdjacency[g]) if (has[n]) neighbors++;
-                        if (neighbors == 0) { buffer[g] = current[g]; return entries; }
-                        // Every bone the group or a neighbour involves, each at the same sums as a dense table.
-                        entries.Clear();
-                        var own = current[g];
-                        for (int k = 0; k < own.bones.Length; k++) entries[own.bones[k]] = 0f;
-                        foreach (int n in asset.groupAdjacency[g])
-                        {
-                            if (!has[n]) continue;
-                            foreach (int b in current[n].bones) entries[b] = 0f;
-                        }
-                        var bones = new int[entries.Count];
-                        entries.Keys.CopyTo(bones, 0);
-                        Array.Sort(bones);
-                        var values = new float[bones.Length];
-                        for (int k = 0; k < bones.Length; k++)
-                        {
-                            int b = bones[k];
-                            float sum = 0f;
-                            foreach (int n in asset.groupAdjacency[g]) if (has[n]) sum += current[n][b];
-                            values[k] = Mathf.Lerp(own[b], sum / neighbors, ChangeSmoothingStrength);
-                        }
-                        buffer[g] = new SparseChange { bones = bones, values = values };
-                        return entries;
-                    }, _ => { });
-                    change = buffer;
-                    buffer = current;
-                }
-            }
-            hasChange = has;
-            return change;
-        }
-
-        // Known: the change of clothing on the skin, and no change for clothing far off it (or out of the falloff). Filled in
-        // by weight inpainting: the clothing between them and points without a match.
-        private static void Inpaint(MeshSnapshot asset, SurfaceBinding[] sourceBindings, SurfaceBinding[] targetBindings, float[] groupConfidence,
-            SparseChange[] change, bool[] has, ReFitReport report)
-        {
-            int groupCount = asset.GroupCount;
-            var known = new bool[groupCount];
-            int unknownCount = 0;
-            for (int g = 0; g < groupCount; g++)
-            {
-                bool matched = sourceBindings[g].valid && targetBindings[g].valid;
-                float confidence = groupConfidence != null && g < groupConfidence.Length ? groupConfidence[g] : 1f;
-                known[g] = has[g] || (matched && (sourceBindings[g].distance >= SkinContactNone || confidence <= 0f));
-                if (!known[g]) unknownCount++;
-            }
-            if (unknownCount == 0) return;
-            var positions = new Vector3[groupCount];
-            for (int g = 0; g < groupCount; g++) positions[g] = asset.worldVertices[asset.groupRep[g]];
             var triangles = new List<int>(asset.triangles.Length);
             for (int t = 0; t + 2 < asset.triangles.Length; t += 3)
             {
@@ -309,198 +273,246 @@ namespace Orbiters.ReFit
                 if (a == b || b == c || a == c) continue;
                 triangles.Add(a); triangles.Add(b); triangles.Add(c);
             }
-            var inpainting = new WeightInpainting(positions, triangles.ToArray(), known);
-            var bones = new SortedSet<int>();
-            for (int g = 0; g < groupCount; g++) if (has[g]) foreach (int b in change[g].bones) bones.Add(b);
-            var boneList = new List<int>(bones);
-            var fields = new double[boneList.Count][];
-            int unconverged = 0;
-            Parallel.For(0, boneList.Count, k =>
-            {
-                var values = new double[groupCount];
-                for (int g = 0; g < groupCount; g++) if (known[g] && has[g]) values[g] = change[g][boneList[k]];
-                if (!inpainting.Solve(values)) System.Threading.Interlocked.Increment(ref unconverged);
-                fields[k] = values;
-            });
-            int filled = 0;
-            var entries = new Dictionary<int, float>();
-            for (int g = 0; g < groupCount; g++)
-            {
-                if (known[g]) continue;
-                entries.Clear();
-                for (int k = 0; k < boneList.Count; k++)
-                {
-                    float value = (float)fields[k][g];
-                    if (Mathf.Abs(value) > 1e-4f) entries[boneList[k]] = value;
-                }
-                if (entries.Count == 0) continue;
-                change[g] = SparseChange.From(entries);
-                has[g] = true;
-                filled++;
-            }
-            report?.Info("weights-inpainted", $"Skin weights: the change of skinning is filled in for {filled} clothing points between the skin and the " +
-                                              $"parts far off it, or without a match ({unknownCount} unknown, {boneList.Count} bones" +
-                                              (unconverged > 0 ? $", {unconverged} solves stopped at their limit" : "") + ").");
+            return triangles.ToArray();
         }
 
-        private static void AccumulateSkin(Dictionary<int, float> change, int boneCount, MeshSnapshot body, SurfaceBinding binding,
-            int[] boneToNew, float scale)
+        // The separate pieces of the clothing: per group, the piece it is part of.
+        private static int[] Pieces(MeshSnapshot asset, out int count)
         {
-            int t = binding.triangle * 3;
+            var piece = new int[asset.GroupCount];
+            for (int g = 0; g < piece.Length; g++) piece[g] = -1;
+            count = 0;
+            var open = new Stack<int>();
+            for (int seed = 0; seed < piece.Length; seed++)
+            {
+                if (piece[seed] >= 0) continue;
+                piece[seed] = count;
+                open.Push(seed);
+                while (open.Count > 0)
+                    foreach (int n in asset.groupAdjacency[open.Pop()])
+                        if (piece[n] < 0) { piece[n] = count; open.Push(n); }
+                count++;
+            }
+            return piece;
+        }
+
+        // Per piece and limb, whether the fabric over the limb goes around it (a trouser leg, a sleeve, a stocking): seen from the
+        // bone of one of its segments it leaves no wide gap. A jacket's hem, a skirt or a cape leaves the inner side open.
+        private static bool[] GoesAround(Wearer wearer, Vector3[] positions, int[] pieceOf, int pieceCount, float[] limbShares)
+        {
+            var result = new bool[pieceCount * Limbs];
+            var angles = new List<float>[pieceCount];
+            foreach (var (region, from, to) in wearer.segments)
+            {
+                int limb = (int)region - FirstLimb;
+                var axis = to - from;
+                float length = axis.magnitude;
+                if (length < 1e-4f) continue;
+                axis /= length;
+                var side = Vector3.Cross(axis, Mathf.Abs(axis.y) < .9f ? Vector3.up : Vector3.right).normalized;
+                var other = Vector3.Cross(axis, side);
+                Array.Clear(angles, 0, pieceCount);
+                for (int g = 0; g < positions.Length; g++)
+                {
+                    if (limbShares[g * Limbs + limb] <= .5f) continue;
+                    var offset = positions[g] - from;
+                    float along = Vector3.Dot(offset, axis) / length;
+                    if (along < -.1f || along > 1.1f) continue;
+                    (angles[pieceOf[g]] = angles[pieceOf[g]] ?? new List<float>()).Add(Mathf.Atan2(Vector3.Dot(offset, other), Vector3.Dot(offset, side)) * Mathf.Rad2Deg);
+                }
+                for (int piece = 0; piece < pieceCount; piece++)
+                {
+                    var seen = angles[piece];
+                    if (seen == null || seen.Count < LeastAround) continue;
+                    seen.Sort();
+                    float gap = seen[0] + 360f - seen[seen.Count - 1];
+                    for (int k = 1; k < seen.Count; k++) gap = Mathf.Max(gap, seen[k] - seen[k - 1]);
+                    if (gap < WidestGap) result[piece * Limbs + limb] = true;
+                }
+            }
+            return result;
+        }
+
+        // Pieces weighted alike all over stay whole: they move as the nearest point of the fabric they sit on, or as they were
+        // made to. Returns how many there are.
+        private static int KeepPiecesWhole(Vector3[] positions, int[] triangles, int[] pieceOf, int pieceCount, Influences[] authored, BoneWeight[] final)
+        {
+            var first = new int[pieceCount];
+            var one = new bool[pieceCount];
+            for (int p = 0; p < pieceCount; p++) first[p] = -1;
+            for (int g = 0; g < pieceOf.Length; g++)
+            {
+                int p = pieceOf[g];
+                if (first[p] < 0) { first[p] = g; one[p] = !authored[g].IsEmpty; }
+                else if (one[p] && authored[first[p]].Difference(authored[g]) > OnePiece) one[p] = false;
+            }
+            var members = new Dictionary<int, List<int>>();
+            for (int g = 0; g < pieceOf.Length; g++)
+            {
+                if (!one[pieceOf[g]]) continue;
+                if (!members.TryGetValue(pieceOf[g], out var list)) members[pieceOf[g]] = list = new List<int>();
+                list.Add(g);
+            }
+            if (members.Count == 0) return 0;
+            var soft = new bool[triangles.Length / 3];
+            bool any = false;
+            for (int t = 0; t < soft.Length; t++) any |= soft[t] = !one[pieceOf[triangles[t * 3]]];
+            var fabric = any ? MeshSnapshot.BuildIndex(positions, triangles, null, soft) : null;
+            foreach (var piece in members.Values)
+            {
+                var weights = authored[piece[0]].TopFour();
+                float nearest = PieceReach;
+                if (fabric != null)
+                    foreach (int g in piece)
+                    {
+                        var hit = fabric.ClosestPoint(positions[g], nearest);
+                        if (!hit.Found || hit.Distance >= nearest) continue;
+                        nearest = hit.Distance;
+                        int corner = hit.Bary.x >= hit.Bary.y && hit.Bary.x >= hit.Bary.z ? 0 : hit.Bary.y >= hit.Bary.z ? 1 : 2;
+                        weights = final[triangles[hit.TriangleOrNone * 3 + corner]];
+                    }
+                foreach (int g in piece) final[g] = weights;
+            }
+            return members.Count;
+        }
+
+        // The skin's weights at a point of the body: each bone met and its weight.
+        private static void AddSkin(Wearer wearer, in MeshBvh.Hit hit, Action<int, float> add)
+        {
+            var body = wearer.body;
             for (int corner = 0; corner < 3; corner++)
             {
-                float bary = corner == 0 ? binding.bary.x : corner == 1 ? binding.bary.y : binding.bary.z;
-                if (bary <= 0f) continue;
-                var w = body.boneWeights[body.triangles[t + corner]];
-                AccumulateBone(change, boneCount, w.boneIndex0, w.weight0 * bary * scale, boneToNew);
-                AccumulateBone(change, boneCount, w.boneIndex1, w.weight1 * bary * scale, boneToNew);
-                AccumulateBone(change, boneCount, w.boneIndex2, w.weight2 * bary * scale, boneToNew);
-                AccumulateBone(change, boneCount, w.boneIndex3, w.weight3 * bary * scale, boneToNew);
+                float share = hit.Bary[corner];
+                if (share <= 0f) continue;
+                var w = body.boneWeights[body.triangles[hit.TriangleOrNone * 3 + corner]];
+                if (w.weight0 > 0f) add(w.boneIndex0, w.weight0 * share);
+                if (w.weight1 > 0f) add(w.boneIndex1, w.weight1 * share);
+                if (w.weight2 > 0f) add(w.boneIndex2, w.weight2 * share);
+                if (w.weight3 > 0f) add(w.boneIndex3, w.weight3 * share);
             }
         }
 
-        private static void AccumulateBone(Dictionary<int, float> change, int boneCount, int bodyBone, float weight, int[] boneToNew)
+        private static Influences SkinWeights(Wearer wearer, in MeshBvh.Hit hit)
         {
-            if (weight == 0f || boneToNew == null || bodyBone < 0 || bodyBone >= boneToNew.Length) return;
-            int index = boneToNew[bodyBone];
-            if (index < 0 || index >= boneCount) return;
-            change.TryGetValue(index, out float current);
-            change[index] = current + weight;
+            var result = new Influences();
+            AddSkin(wearer, hit, (bone, weight) => result.Add(wearer.boneToNew[bone], weight));
+            result.Normalize();
+            return result;
         }
 
-        // Torso cloth may hand weight to any limb it borders (hips to thighs, chest to shoulders); limb cloth only to its
-        // own limb or the torso, never to the other side or another limb.
-        private static bool LimbCompatible(BodyRegion own, BodyRegion bone)
+        /// <summary>A point's bones and their weights: a few of hundreds, so only those are kept.</summary>
+        private struct Influences
         {
-            if (own == BodyRegion.Unknown || own == BodyRegion.Torso) return true;
-            if (bone == BodyRegion.Unknown || bone == BodyRegion.Torso) return true;
-            return own == bone;
-        }
+            private int[] bones;
+            private float[] weights;
+            private int count;
 
-        private static void AddWeight(Dictionary<int, float> weights, int index, float weight, int boneCount)
-        {
-            if (weight <= 0f || index < 0 || index >= boneCount) return;
-            weights.TryGetValue(index, out float current);
-            weights[index] = current + weight;
-        }
+            public bool IsEmpty => Total <= 1e-6f;
 
-        private static bool TopFour(Dictionary<int, float> weights, out BoneWeight bw)
-        {
-            var acc = new Dictionary<int, float>(8);
-            foreach (var pair in weights)
-                if (pair.Value > 1e-5f) acc[pair.Key] = pair.Value;
-            return NormalizeTop4(acc, out bw);
-        }
+            public float Total
+            {
+                get
+                {
+                    float sum = 0f;
+                    for (int k = 0; k < count; k++) sum += weights[k];
+                    return sum;
+                }
+            }
 
-        private static float ExtraFraction(BoneWeight bw, bool[] isExtra)
-        {
-            float extra = 0f, total = 0f;
-            Accumulate(bw.boneIndex0, bw.weight0, isExtra, ref extra, ref total);
-            Accumulate(bw.boneIndex1, bw.weight1, isExtra, ref extra, ref total);
-            Accumulate(bw.boneIndex2, bw.weight2, isExtra, ref extra, ref total);
-            Accumulate(bw.boneIndex3, bw.weight3, isExtra, ref extra, ref total);
-            return total > 1e-6f ? extra / total : 0f;
-        }
+            public float this[int bone]
+            {
+                get
+                {
+                    for (int k = 0; k < count; k++) if (bones[k] == bone) return weights[k];
+                    return 0f;
+                }
+            }
 
-        private static void Accumulate(int index, float w, bool[] isExtra, ref float extra, ref float total)
-        {
-            if (w <= 0f) return;
-            total += w;
-            if (index >= 0 && index < isExtra.Length && isExtra[index]) extra += w;
-        }
+            public static Influences Of(BoneWeight w)
+            {
+                var result = new Influences();
+                result.Add(w.boneIndex0, w.weight0);
+                result.Add(w.boneIndex1, w.weight1);
+                result.Add(w.boneIndex2, w.weight2);
+                result.Add(w.boneIndex3, w.weight3);
+                return result;
+            }
 
-        private static bool TryProjectGroup(MeshSnapshot body, SurfaceBinding binding, int[] bodyBoneToNew, out BoneWeight bw)
-        {
-            bw = default;
-            if (!binding.valid || body == null || body.rigid || body.boneWeights == null || body.boneWeights.Length == 0) return false;
+            /// <summary>In the new bone list; with <paramref name="extra"/>, only the bones it marks (or only those it does not).</summary>
+            public static Influences Of(BoneWeight w, int[] toNew, bool[] extra = null, bool marked = false)
+            {
+                var result = new Influences();
+                void Take(int bone, float weight)
+                {
+                    if (bone >= 0 && bone < toNew.Length && (extra == null || extra[bone] == marked)) result.Add(toNew[bone], weight);
+                }
+                Take(w.boneIndex0, w.weight0);
+                Take(w.boneIndex1, w.weight1);
+                Take(w.boneIndex2, w.weight2);
+                Take(w.boneIndex3, w.weight3);
+                return result;
+            }
 
-            var acc = new Dictionary<int, float>(8);
-            int t = binding.triangle * 3;
-            AccumulateCorner(acc, body, body.triangles[t], binding.bary.x, bodyBoneToNew);
-            AccumulateCorner(acc, body, body.triangles[t + 1], binding.bary.y, bodyBoneToNew);
-            AccumulateCorner(acc, body, body.triangles[t + 2], binding.bary.z, bodyBoneToNew);
-            if (acc.Count == 0) return false;
+            public void Add(int bone, float weight)
+            {
+                if (bone < 0 || weight <= 0f) return;
+                for (int k = 0; k < count; k++) if (bones[k] == bone) { weights[k] += weight; return; }
+                if (bones == null) { bones = new int[4]; weights = new float[4]; }
+                else if (count == bones.Length) { Array.Resize(ref bones, count * 2); Array.Resize(ref weights, count * 2); }
+                bones[count] = bone;
+                weights[count++] = weight;
+            }
 
-            return NormalizeTop4(acc, out bw);
-        }
+            public void Add(in Influences other, float scale)
+            {
+                for (int k = 0; k < other.count; k++) Add(other.bones[k], other.weights[k] * scale);
+            }
 
-        private static void AccumulateCorner(Dictionary<int, float> acc, MeshSnapshot body, int vertex, float baryWeight, int[] bodyBoneToNew)
-        {
-            if (baryWeight <= 0f) return;
-            var bw = body.boneWeights[vertex];
-            AddWeight(acc, bw.boneIndex0, bw.weight0 * baryWeight, bodyBoneToNew);
-            AddWeight(acc, bw.boneIndex1, bw.weight1 * baryWeight, bodyBoneToNew);
-            AddWeight(acc, bw.boneIndex2, bw.weight2 * baryWeight, bodyBoneToNew);
-            AddWeight(acc, bw.boneIndex3, bw.weight3 * baryWeight, bodyBoneToNew);
-        }
+            public void Normalize()
+            {
+                float total = Total;
+                if (total <= 1e-6f) { count = 0; return; }
+                for (int k = 0; k < count; k++) weights[k] /= total;
+            }
 
-        private static void AddWeight(Dictionary<int, float> acc, int bodyBone, float w, int[] bodyBoneToNew)
-        {
-            if (w <= 0f || bodyBone < 0 || bodyBone >= bodyBoneToNew.Length) return;
-            int idx = bodyBoneToNew[bodyBone];
-            if (idx < 0) return;
-            acc.TryGetValue(idx, out var cur);
-            acc[idx] = cur + w;
-        }
+            public Influences Normalized() { Normalize(); return this; }
 
-        private static bool TryRemapOriginal(BoneWeight original, int[] assetBoneToNew, out BoneWeight bw)
-        {
-            var acc = new Dictionary<int, float>(4);
-            CollectRemapped(original.boneIndex0, original.weight0, assetBoneToNew, acc);
-            CollectRemapped(original.boneIndex1, original.weight1, assetBoneToNew, acc);
-            CollectRemapped(original.boneIndex2, original.weight2, assetBoneToNew, acc);
-            CollectRemapped(original.boneIndex3, original.weight3, assetBoneToNew, acc);
-            return NormalizeTop4(acc, out bw);
-        }
+            public void Mark(bool[] used) { for (int k = 0; k < count; k++) used[bones[k]] = true; }
 
-        private static void CollectRemapped(int assetBone, float w, int[] assetBoneToNew, Dictionary<int, float> acc)
-        {
-            if (w <= 0f || assetBone < 0 || assetBone >= assetBoneToNew.Length) return;
-            int idx = assetBoneToNew[assetBone];
-            if (idx < 0) return;
-            acc.TryGetValue(idx, out var current);
-            acc[idx] = current + w;
-        }
+            /// <summary>The share of the weight on other bones than <paramref name="other"/>'s (0 the same, 1 none in common).</summary>
+            public float Difference(in Influences other)
+            {
+                float sum = 0f;
+                for (int k = 0; k < count; k++) sum += Mathf.Abs(weights[k] - other[bones[k]]);
+                for (int k = 0; k < other.count; k++) if (this[other.bones[k]] == 0f) sum += other.weights[k];
+                return sum * .5f;
+            }
 
-        private static bool NormalizeTop4(Dictionary<int, float> acc, out BoneWeight bw)
-        {
-            bw = new BoneWeight();
-            if (acc == null || acc.Count == 0) return false;
+            private bool Before(int a, int b) => weights[a] != weights[b] ? weights[a] > weights[b] : bones[a] < bones[b];
 
-            var top = new List<KeyValuePair<int, float>>(acc);
-            // Equal weights keep the lower bone index first, independent of dictionary order.
-            top.Sort((x, y) => y.Value != x.Value ? y.Value.CompareTo(x.Value) : x.Key.CompareTo(y.Key));
-            int n = Mathf.Min(4, top.Count);
-            float total = 0f;
-            for (int k = 0; k < n; k++) total += top[k].Value;
-            if (total <= 1e-8f) return false;
-
-            if (n > 0) { bw.boneIndex0 = top[0].Key; bw.weight0 = top[0].Value / total; }
-            if (n > 1) { bw.boneIndex1 = top[1].Key; bw.weight1 = top[1].Value / total; }
-            if (n > 2) { bw.boneIndex2 = top[2].Key; bw.weight2 = top[2].Value / total; }
-            if (n > 3) { bw.boneIndex3 = top[3].Key; bw.weight3 = top[3].Value / total; }
-            return true;
-        }
-
-        private static BodyRegion DominantRegion(BoneWeight weight, BodyRegion[] boneRegions)
-        {
-            var region = BodyRegion.Unknown;
-            float best = 0f;
-            PickRegion(weight.boneIndex0, weight.weight0, boneRegions, ref best, ref region);
-            PickRegion(weight.boneIndex1, weight.weight1, boneRegions, ref best, ref region);
-            PickRegion(weight.boneIndex2, weight.weight2, boneRegions, ref best, ref region);
-            PickRegion(weight.boneIndex3, weight.weight3, boneRegions, ref best, ref region);
-            return region;
-        }
-
-        private static void PickRegion(int index, float weight, BodyRegion[] boneRegions, ref float best, ref BodyRegion region)
-        {
-            if (weight <= best || boneRegions == null || index < 0 || index >= boneRegions.Length)
-                return;
-            if (boneRegions[index] == BodyRegion.Unknown)
-                return;
-            best = weight;
-            region = boneRegions[index];
+            /// <summary>The four largest, adding up to 1; equal weights keep the lower bone first.</summary>
+            public BoneWeight TopFour()
+            {
+                Span<int> order = stackalloc int[4];
+                int kept = 0;
+                for (int k = 0; k < count; k++)
+                {
+                    int at = kept;
+                    while (at > 0 && Before(k, order[at - 1])) at--;
+                    if (at == 4) continue;
+                    kept = Mathf.Min(4, kept + 1);
+                    for (int j = kept - 1; j > at; j--) order[j] = order[j - 1];
+                    order[at] = k;
+                }
+                float total = 0f;
+                for (int k = 0; k < kept; k++) total += weights[order[k]];
+                var result = new BoneWeight();
+                if (kept > 0) { result.boneIndex0 = bones[order[0]]; result.weight0 = weights[order[0]] / total; }
+                if (kept > 1) { result.boneIndex1 = bones[order[1]]; result.weight1 = weights[order[1]] / total; }
+                if (kept > 2) { result.boneIndex2 = bones[order[2]]; result.weight2 = weights[order[2]] / total; }
+                if (kept > 3) { result.boneIndex3 = bones[order[3]]; result.weight3 = weights[order[3]] / total; }
+                return result;
+            }
         }
     }
 }

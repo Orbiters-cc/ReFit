@@ -49,8 +49,7 @@ in `MCBIntegrationService`, not repeated in commission UI code.
    its skin weight; across bodies a limb's clothing also accepts torso skin, never another limb's. Source points
    map to the target (`ChainPoint`) by nearest point where the bodies overlap within 1 cm, otherwise along the
    source normal onto faces turned the same way, unless that is over three times the nearest distance plus 2 cm.
-   Weight transfer applies its own influence compatibility policy: a geometric hit alone does not authorize
-   unrelated bone influence. Bindings are reused across requested shapes.
+   Bindings are reused across requested shapes; skin weights are matched on their own (Skin weights, below).
 6. Between two bodies (`registerBodies`), `ReFitBodyRegistration` lays the source body onto the target as one surface
    before any clothing point is matched. It starts where the skeletons put the source skin: each humanoid joint carried
    onto its counterpart, its segment turned onto the target's and scaled by their length ratio (half to double), each
@@ -147,8 +146,7 @@ The target is captured both ways (as shown, and without the shown shapes, its ow
   fabric the shape pushed out stays out where the skin allows: without its muscles the clothing stands a little looser
   than a fit made there (where nothing was pushed, the refit alone is the fit at zero).
 - Garments worn under it are captured with their own versions of the shown shapes at the body's weight and take them away
-  with it. Skin weights are matched on the target without the shown shapes, where the bodies are alike: matched on the
-  muscles, the Comfy tank top's hips followed a change of skinning they should not have, and came through in steps.
+  with it.
 - The thighs are spread for the coverage by how they meet without the shapes: spread for the muscled Ultipaw and Ultinova,
   the FishingOutfit shorts (skinned to the hips down the thighs) stayed where the spread thighs were and they came back
   through them (Ultipaw: 197 vertices under the body instead of 22).
@@ -226,25 +224,39 @@ Signed clearance and triangle/edge checks complement point-distance tests.
 The armature is kept, whatever `replaceArmature` asks, when it already is the target's skeleton as the clothing is
 worn: every weighted clothing bone stands within 2 mm and 2 degrees of the target bone of its name or humanoid role
 (clothing-only chains under a matched bone excepted). Novabeast clothing on the Ultinova or the Hypernova keeps its
-armature, its weights and its outfit's links.
+armature and its outfit's links.
 
 Replacement builds one clothing skeleton from the clothing's required bone set. Matched transforms use target
 bone information; clothing-only hood, string and other extra chains remain attached to mapped parents.
 Missing downstream deformation bones are not imported wholesale. Leaf visualization helpers use the nearest
 appropriate target child (shin after thigh, wrist after forearm), with original-clothing fallback; helpers are
-not added to the renderer's deforming bone list. The clothing's mapped weights follow the change between the
-target and source skinning at each group's matched points (both bodies' bones mapped into the new bone list),
-scaled by the distance falloff and by contact (full within 1 cm of the skin, none from 4 cm), lightly smoothed over
-the clothing, and rejected when they would move weight onto another limb. With `inpaintSkinningChange` (on), the
-change is known only where the clothing lies on the skin (within 1 cm) and known to be none where it stands far off it
-(4 cm or more) or where the binding is not trusted; between them, and at points without a match, it is filled in as
-smoothly as the clothing allows (the weight inpainting of Abdrashitov et al., SIGGRAPH Asia 2023: the cotangent
-Laplacian L and lumped mass M, minimising xᵀ(L + L M⁻¹ L)x with the known values held). `WeightInpainting` splits the
-unknowns into the parts of the clothing they connect, solves a part only for the bones known to change around it, fills
-it harmonically first (well conditioned, solved to convergence) and refines that with 300 iterations of the smoother
-system, whose residual cannot tell when it converged. Vertices without mapped weights take the
-target's projected weights; extras are preserved according to the configured policy, with four normalized
-influences per vertex. Only bones the clothing is weighted to receive body weights: an armature exported whole lists
+not added to the renderer's deforming bone list.
+
+### Skin weights
+
+Fabric keeps its distance to the skin in every pose when it is weighted as the skin under it. The weights a creator gave it
+are those of the body it was made for (the hips' far down the thighs, a knee elsewhere), so the clothing takes those of the
+target's skin (`WeightTransfer`, `transferWeights`), on the target's bones when the armature is replaced and on its own when
+it is kept: its bones follow the avatar's through the outfit's links, so each stands for the target bone of its name or
+humanoid role (`DescribeWearer`). The copy of the clothing the avatar already wears is left out of that search: a skirt or hood
+bone would find itself there. Clothing hanging on the source avatar's own bones keeps its weights.
+
+- Each point of the clothing as fitted reads the nearest skin that faces it, within twice the distance of the nearest skin
+  plus 2 cm. Where no skin does (a lining) it reads the nearest, which then counts a tenth.
+- Fabric with more than a tenth of its weight on a limb never reads another limb's skin (skin with half of its weight there):
+  between thighs that touch, the nearest skin is often the other leg's, and a leg of shorts stuck to it when they spread.
+- Loose cloth keeps the weights it was made with: from 5 cm off the body, wholly at 10 cm; over a limb it does not go
+  around, from 2 cm, wholly at 6 cm. A piece goes around a limb when its points leave no gap of 90 degrees around the limb's
+  bone: a trouser leg does and stays on the leg however wide, a jacket's hem or a skirt's panel over the thigh does not.
+- The result is evened out over the fabric (`WeightDiffusion`): per bone, the x that minimises the sum of
+  w (x - given)² + xᵀLx, with L the cotangent Laplacian and w = trust · area / length². The length is the distance to the
+  skin (4 mm to 3 cm): tight fabric keeps the skin's weights, fabric standing off changes no faster than its distance.
+  Open edges and loose cloth hold what they were given (4 mm): evened out, each side of a fly or a slit leans to its own side
+  and they part. Values stay between those given and keep their sum.
+- The share a point has on bones of the clothing only (skirt or hood physics) is kept (`keepExtraBoneVertices`).
+- A piece its creator weighted alike all over (a button, a buckle) moves as one: as the fabric within 1.5 cm of it, else as made.
+
+Only bones the clothing is weighted to receive body weights: an armature exported whole lists
 the base's fluff, tail and ear bones, and their body weights would make the clothing swing with their physics; the
 body's weight on them goes to their nearest weighted ancestor.
 

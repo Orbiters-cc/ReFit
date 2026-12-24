@@ -9,6 +9,11 @@
   Offset mode, Garment type and the refit's own smoothing. Clothing keeps the room it had as it was made. For callers:
   `ReFitSettingsPresets`, `ReFitClothingDetection`, `ReFitDeclip` and those fields of `ReFitSettings` no longer exist;
   `RefitJob.Tightness` and `RefitJob.FixClipping` of Orbiters Toolkit have no effect.
+- **Clothing follows the body when it moves.** A refit now gives the clothing the skin weights of the skin it lies on, also
+  when it keeps its own armature (every refit from My Avatar): crouching or spreading the legs no longer brings whole
+  thighs through trousers made for another body. Cloth hanging loose, bones only the clothing has (skirt or hood physics) and
+  parts that move as one (a button) keep their own. For callers: `transferWeights` applies to every mesh refit;
+  `inpaintSkinningChange` and `extraBoneWeightThreshold` of `ReFitSettings` no longer exist.
 
 ## 0.8.3 — 2026-12-14
 

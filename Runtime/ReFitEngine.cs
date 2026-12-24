@@ -323,12 +323,9 @@ namespace Orbiters.ReFit
 
             // bone plan (resolved on the main thread; weights computed in the background)
             public Matrix4x4[] newBindposes;
-            public int[] bodyBoneToNew;
-            public int[] sourceBoneToNew;
             public int[] assetBoneToNew;
-            public bool[] assetBoneIsExtra;
-            public BodyRegion[] newBoneRegions;
-            public bool transferWeights;
+            /// <summary>The body the clothing takes its skin weights from, or null: it keeps those it was made with.</summary>
+            public WeightTransfer.Wearer wearer;
 
             // background outputs
             public Vector3[] primaryLocalDeltas;
@@ -382,7 +379,7 @@ namespace Orbiters.ReFit
             // Burst meets them, under the progress bar; MeshBvh.WarmUp): no result of the run mixes managed and Burst code.
             ReFitRegistrationLoops.WarmUp();
             ReFitFieldLoops.WarmUp();
-            WeightInpainting.WarmUp();
+            WeightDiffusion.WarmUp();
             if (!MeshBvh.WarmUp())
                 report.Warn("burst-off", "Burst compilation is off (Jobs > Burst) or failed: ReFit runs slower, and its surface queries may round differently, so results can differ slightly from a machine with Burst on.");
 
@@ -564,18 +561,21 @@ namespace Orbiters.ReFit
                     report.Info("armature-kept-same-skeleton",
                         $"Kept the clothing's armature: its {sameBones} weighted bones already stand on the target's skeleton.");
                 }
-                state.transferWeights = state.settings.transferWeights;
                 if (state.replace)
                 {
                     progress?.Invoke(0.2f, "Resolving the target armature");
-                    state.replace = BuildBonePlan(stage, state.asset, state.targetBasis, state.sourceBody,
-                        state.comp, sourceRegions, targetRegions, report,
-                        out state.newBindposes, out state.bodyBoneToNew, out state.sourceBoneToNew, out state.assetBoneToNew,
-                        out state.assetBoneIsExtra, out state.newBoneRegions);
+                    state.replace = BuildBonePlan(stage, state.asset, state.comp, report, out state.newBindposes, out state.assetBoneToNew);
                     if (!state.replace)
                         report.Warn("armature-replace-skipped", "Could not build the target bone plan; keeping the asset's original armature.");
                 }
                 state.comp.armatureReplaced = state.replace;
+                // Clothing that keeps hanging on the source avatar's bones keeps its weights.
+                if (state.settings.transferWeights && state.wantMesh && !state.asset.rigid && !state.targetBasis.rigid &&
+                    state.targetBasis.boneWeights != null && (state.replace || !stage.assetOnSourceAvatar))
+                {
+                    if (!state.replace) state.assetBoneToNew = Enumerable.Range(0, state.asset.bones.Length).ToArray();
+                    state.wearer = DescribeWearer(stage, state.asset, state.targetBasis, state.assetBoneToNew);
+                }
                 CaptureCoverageLayers(state, stage);
                 state.ownedTemplateMesh = stage.TakeAssetMesh();
             } // stage disposed: everything below works on captured arrays only
@@ -955,7 +955,7 @@ namespace Orbiters.ReFit
             var correspondence = Correspond(state);
             var fit = FitPrimary(state, correspondence);
             if (state.shapes.Count > 0) TransferShapes(state, correspondence, fit);
-            if (state.replace) TransferSkinWeights(state, correspondence);
+            TransferSkinWeights(state, fit);
             if (state.settings.captureProjectionDebug)
                 state.comp.projectionDebug = BuildProjectionDebugData(state, correspondence.bindings, fit.transferBindings, correspondence.falloff);
             SetBackgroundProgress(state, 1f, "Finishing");
@@ -1307,50 +1307,19 @@ namespace Orbiters.ReFit
             frame.deltas = null;
         }
 
-        // The clothing's skin weights from the bodies' (armature replaced).
-        private static void TransferSkinWeights(State state, Correspondence c)
+        // The clothing's skin weights: the skin's under it as fitted, or its own on the target's bones.
+        private static void TransferSkinWeights(State state, FitResult fit)
         {
-            var settings = state.settings;
-            var asset = state.asset;
-            var targetBasis = state.targetBasis;
-            int groupCount = asset.GroupCount;
-            var bindings = c.bindings;
-            var targetBindings = c.targetBindings;
-            var firstSnap = c.firstSnap;
-            var falloff = c.falloff;
-            var shownMotion = c.shownMotion;
-            var laidOnto = c.laidOnto;
-            var laidIndex = c.laidIndex;
-            var laid = c.laid;
-            SetBackgroundProgress(state, 0.9f, "Transferring skin weights");
-            // Skin weights are matched between the bodies alike: on the target without the shapes it shows (the same skin,
-            // moved by them), as the target bindings were found on it.
-            var weightBindings = targetBindings;
-            if (shownMotion != null && state.transferWeights)
+            if (state.wearer == null)
             {
-                weightBindings = new SurfaceBinding[groupCount];
-                var into = weightBindings;
-                var used = state.registration != null ? laid : null;
-                var chainedBare = Chained(state, bindings, firstSnap, laidOnto, laidIndex);
-                Parallel.For(0, groupCount, g =>
-                {
-                    if (!bindings[g].valid || !targetBindings[g].valid) { into[g] = targetBindings[g]; return; }
-                    var region = state.assetGroupRegions != null ? state.assetGroupRegions[g] : BodyRegion.Unknown;
-                    if (used != null && RegisteredPoint(used, bindings[g], laidOnto, laidIndex, state.targetTriRegions, region, out var registered))
-                    {
-                        into[g] = registered;
-                        return;
-                    }
-                    into[g] = chainedBare[g].valid ? chainedBare[g] : targetBindings[g];
-                });
+                if (state.replace) state.newWeights = RemapAllOriginal(state.asset, state.assetBoneToNew);
+                return;
             }
-            // The source match and its chained target match are the same anatomical point on both bodies.
-            state.newWeights = state.transferWeights
-                ? WeightTransfer.Transfer(asset, state.sourceBody, bindings, state.sourceBoneToNew,
-                    targetBasis, weightBindings, state.bodyBoneToNew, falloff,
-                    state.assetBoneToNew, state.assetBoneIsExtra, state.newBoneRegions, state.assetGroupRegions,
-                    settings, state.Report, out state.weightDebug)
-                : RemapAllOriginal(asset, state.assetBoneToNew);
+            SetBackgroundProgress(state, 0.9f, "Transferring skin weights");
+            state.wearer.index = state.targetBvh;
+            state.newWeights = WeightTransfer.Transfer(state.asset, fit.primaryGroupDeltas, state.wearer, state.assetBoneToNew,
+                state.replace ? state.newBindposes.Length : state.asset.bones.Length, state.settings.keepExtraBoneVertices, state.Report,
+                state.cancellationToken, out state.weightDebug);
         }
 
         // How far from the clothing a stage of a shape frame can look at the body, with room to spare: the bindings (twice
@@ -1816,11 +1785,8 @@ namespace Orbiters.ReFit
                     comp.generatedMetadata.transferredShapes = transferredShapes.ToArray();
             }
 
-            if (state.replace)
-            {
-                newMesh.boneWeights = state.newWeights;
-                newMesh.bindposes = state.newBindposes;
-            }
+            if (state.newWeights != null) newMesh.boneWeights = state.newWeights;
+            if (state.replace) newMesh.bindposes = state.newBindposes;
             if (state.restLocalDeltas != null) MoveRest(newMesh, state);
             ReportReducedInfluences(state.request?.assetRenderer != null ? state.request.assetRenderer.sharedMesh : null, newMesh, comp.report);
 

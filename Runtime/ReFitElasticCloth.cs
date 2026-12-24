@@ -46,7 +46,7 @@ namespace Orbiters.ReFit
         /// <summary>The area around each group (metres²).</summary>
         public readonly double[] area;
         private readonly int[] start, next;
-        private readonly double[] edge, total, diagonal, trust;
+        private readonly double[] edge, total, diagonal, trust, bending;
         private readonly Tie[] ties;
 
         /// <param name="trust">Per group, how much its wish counts (1: fully).</param>
@@ -84,8 +84,10 @@ namespace Orbiters.ReFit
             double bend = Bend * Bend * Bend * Bend, stretch = Stretch * Stretch;
             this.trust = new double[count];
             diagonal = new double[count];
+            bending = new double[count];
             for (int g = 0; g < count; g++)
             {
+                bending[g] = bend / area[g];
                 this.trust[g] = trust[g] * area[g];
                 double d = this.trust[g] + stretch * total[g] + bend * total[g] * total[g] / area[g];
                 for (int e = start[g]; e < start[g + 1]; e++) d += bend * edge[e] * edge[e] / area[next[e]];
@@ -108,27 +110,44 @@ namespace Orbiters.ReFit
                 if (next[e] == to) { edge[e] += weight; return; }
         }
 
-        /// <summary>
-        /// The displacement of least energy for these wishes and contacts, from <paramref name="move"/> (a guess, replaced). On the
-        /// calling thread, in a fixed order: the same bits every time. Returns the iterations taken.
-        /// </summary>
-        /// <param name="tolerance">Stops once the residual is this small a part of the first one's scale.</param>
-        public unsafe int Solve(double[] move, Vector3[] wish, List<Contact> contacts, int most, double tolerance = 1e-5)
+        // One per drape, never shared between concurrently solved shape frames.
+        public sealed class Workspace
         {
-            var held = contacts.ToArray();
-            var work = new double[count * 3 * 6 + count * 6];
-            var wishes = new double[count * 3];
-            for (int g = 0; g < count; g++) { wishes[3 * g] = wish[g].x; wishes[3 * g + 1] = wish[g].y; wishes[3 * g + 2] = wish[g].z; }
-            fixed (double* u = move, m = wishes, pwork = work, pedge = edge, ptotal = total, parea = area, pdiagonal = diagonal, ptrust = trust)
+            internal readonly double[] work, wishes;
+            internal Contact[] held = Array.Empty<Contact>();
+
+            public Workspace(Vector3[] wish)
+            {
+                work = new double[wish.Length * 24];
+                wishes = new double[wish.Length * 3];
+                for (int g = 0; g < wish.Length; g++)
+                {
+                    wishes[3 * g] = wish[g].x;
+                    wishes[3 * g + 1] = wish[g].y;
+                    wishes[3 * g + 2] = wish[g].z;
+                }
+            }
+        }
+
+        public int Solve(double[] move, Vector3[] wish, List<Contact> contacts, int most, double tolerance = 1e-5) =>
+            Solve(move, new Workspace(wish), contacts, most, tolerance);
+
+        /// <summary>Warm-start from move, solving in a fixed order on the calling thread.</summary>
+        public unsafe int Solve(double[] move, Workspace scratch, List<Contact> contacts, int most, double tolerance = 1e-5)
+        {
+            if (move.Length != count * 3 || scratch.wishes.Length != move.Length) throw new ArgumentException("Expected one motion per group.");
+            if (scratch.held.Length < contacts.Count) scratch.held = new Contact[contacts.Capacity];
+            contacts.CopyTo(scratch.held);
+            fixed (double* u = move, m = scratch.wishes, pwork = scratch.work, pedge = edge, ptotal = total, pbend = bending, pdiagonal = diagonal, ptrust = trust)
             fixed (int* pstart = start, pnext = next)
             fixed (Tie* pties = ties)
-            fixed (Contact* pheld = held)
+            fixed (Contact* pheld = scratch.held)
             {
                 var system = new ReFitElasticKernels.Terms
                 {
-                    count = count, start = pstart, next = pnext, edge = pedge, total = ptotal, area = parea, diagonal = pdiagonal, trust = ptrust,
-                    ties = pties, tieCount = ties.Length, contacts = pheld, contactCount = held.Length,
-                    bend = Bend * Bend * Bend * Bend, stretch = Stretch * Stretch,
+                    count = count, start = pstart, next = pnext, edge = pedge, total = ptotal, bending = pbend, diagonal = pdiagonal, trust = ptrust,
+                    ties = pties, tieCount = ties.Length, contacts = pheld, contactCount = contacts.Count,
+                    stretch = Stretch * Stretch,
                 };
                 return ReFitElasticKernels.Solve(&system, u, m, pwork, most, tolerance);
             }
@@ -143,10 +162,10 @@ namespace Orbiters.ReFit
         {
             public int count, tieCount, contactCount;
             public int* start, next;
-            public double* edge, total, area, diagonal, trust;
+            public double* edge, total, bending, diagonal, trust;
             public ReFitElasticCloth.Tie* ties;
             public ReFitElasticCloth.Contact* contacts;
-            public double bend, stretch;
+            public double stretch;
         }
 
         public delegate int SolveFn(Terms* s, double* u, double* wish, double* work, int most, double tolerance);
@@ -231,7 +250,7 @@ namespace Orbiters.ReFit
             // output = L (bend M^-1 l + stretch input) + trust input
             for (int g = 0; g < n; g++)
             {
-                double w = s->bend / s->area[g];
+                double w = s->bending[g];
                 int k = 3 * g;
                 l[k] = w * l[k] + s->stretch * input[k];
                 l[k + 1] = w * l[k + 1] + s->stretch * input[k + 1];

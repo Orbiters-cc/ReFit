@@ -459,7 +459,8 @@ namespace Orbiters.ReFit
             var move = new double[groupCount * 3];
             for (int g = 0; g < groupCount; g++) { move[3 * g] = wish[g].x; move[3 * g + 1] = wish[g].y; move[3 * g + 2] = wish[g].z; }
             var contacts = new List<ReFitElasticCloth.Contact>();
-            int iterations = elastic.Solve(move, wish, contacts, FirstIterations);
+            var workspace = new ReFitElasticCloth.Workspace(wish);
+            int iterations = elastic.Solve(move, workspace, contacts, FirstIterations);
             var position = new Vector3[groupCount];
             var surface = MeshSnapshot.FromWorld(basis, groupTriangles, false);
             MeshBvh index = null;
@@ -494,7 +495,7 @@ namespace Orbiters.ReFit
                 {
                     contacts.Clear();
                     foreach (var plane in planes) if (Wanting(plane) > 0f) contacts.Add(plane);
-                    iterations += elastic.Solve(move, wish, contacts, RoundIterations);
+                    iterations += elastic.Solve(move, workspace, contacts, RoundIterations);
                 }
                 solveMs += watch.ElapsedMilliseconds;
                 progress?.Invoke((round + 1f) / Rounds);

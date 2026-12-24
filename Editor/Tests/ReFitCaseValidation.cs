@@ -286,7 +286,11 @@ namespace Orbiters.ReFit.Editor.Tests
         public struct Metrics
         {
             public int samples, inside1mm, inside3mm, reversed, stretched;
-            public float worstMm, edgeMax;
+            /// <summary>The deepest sample the solid angle confirms inside the body: the nearest face alone errs across a fold.</summary>
+            public float worstMm;
+            public float edgeMax;
+            /// <summary>Samples more than 3 mm inside the body's own skin, whatever tuft, feather or horn lies over them there.</summary>
+            public int inSkin3mm;
             /// <summary>At rest: vertices moved more than 5 mm unlike the clothing around them (see <see cref="Spikes"/>), and the worst.</summary>
             public int spikes;
             public float spikeMm;
@@ -1139,13 +1143,15 @@ namespace Orbiters.ReFit.Editor.Tests
         /// <summary>
         /// Clothing samples (vertices, triangle centers) outside the body they were authored on, now under the body surface,
         /// with edge stretch and orientation reversals against the authored clothing in the same pose. Nearest-face signs are
-        /// cross-checked with the solid-angle winding of the body for the deepest ones.
+        /// cross-checked with the solid-angle winding of the body for the deepest ones, down to the first it confirms (the worst).
         /// </summary>
         internal static Metrics Measure(Mesh authoredBody, Mesh authored, Mesh body, Mesh clothing, out string text)
         {
             var a = new MeshSnapshot { worldVertices = authoredBody.vertices, triangles = authoredBody.triangles };
             var b = new MeshSnapshot { worldVertices = body.vertices, triangles = body.triangles };
             var ia = MeshSnapshot.BuildIndex(a); var ib = MeshSnapshot.BuildIndex(b);
+            var main = b.MainSurface(); var bodyTriangles = b.triangles;
+            var skin = MeshSnapshot.BuildIndex(b, Enumerable.Range(0, bodyTriangles.Length / 3).Select(t => main[bodyTriangles[t * 3]]).ToArray());
             var p = authored.vertices; var q = clothing.vertices; var tris = clothing.triangles;
             var metrics = new Metrics();
             var deepest = new List<(float depth, Vector3 at)>();
@@ -1161,12 +1167,14 @@ namespace Orbiters.ReFit.Editor.Tests
                 float gap = Vector3.Dot(y - hb.Position, b.FaceNormal(hb.TriangleOrNone));
                 if (gap < -.001f) { metrics.inside1mm++; deepest.Add((-gap, y)); }
                 if (gap < -.003f) metrics.inside3mm++;
-                metrics.worstMm = Mathf.Max(metrics.worstMm, -gap * 1000);
+                var hs = skin.ClosestPoint(y, .1f);
+                if (hs.Found && Vector3.Dot(y - hs.Position, b.FaceNormal(hs.TriangleOrNone)) < -.003f) metrics.inSkin3mm++;
             }
-            int confirmed = 0;
-            foreach (var candidate in deepest.OrderByDescending(d => d.depth).Take(24))
-                if (Math.Abs(ReFitMeshIntersectionChecks.Winding(b, candidate.at)) > .5) confirmed++;
-            var where = deepest.OrderByDescending(d => d.depth).Take(3).Select(d => $"{d.depth * 1000:F1}mm@{d.at:F3}");
+            deepest = deepest.OrderByDescending(d => d.depth).ToList();
+            bool Confirmed((float depth, Vector3 at) sample) => Math.Abs(ReFitMeshIntersectionChecks.Winding(b, sample.at)) > .5;
+            int confirmed = deepest.Take(24).Count(Confirmed);
+            metrics.worstMm = deepest.Where(Confirmed).Select(d => d.depth * 1000f).FirstOrDefault();
+            var where = deepest.Take(3).Select(d => $"{d.depth * 1000:F1}mm@{d.at:F3}");
 
             var ratios = new List<float>();
             var reversedAt = new List<Vector3>();
@@ -1190,7 +1198,7 @@ namespace Orbiters.ReFit.Editor.Tests
             }
             ratios.Sort();
             metrics.edgeMax = ratios.Count > 0 ? ratios.Last() : 1;
-            text = $"samples={metrics.samples}, inside>1mm={metrics.inside1mm}, inside>3mm={metrics.inside3mm}, worst={metrics.worstMm:F1}mm, " +
+            text = $"samples={metrics.samples}, inside>1mm={metrics.inside1mm}, inside>3mm={metrics.inside3mm}, inSkin>3mm={metrics.inSkin3mm}, worst={metrics.worstMm:F1}mm, " +
                    $"windingConfirmedOfTop24={confirmed}, deepest=[{string.Join(" ", where)}]; " +
                    (ratios.Count > 0 ? $"edgeP05={ratios[(int)(ratios.Count * .05)]:F3}, edgeP95={ratios[(int)(ratios.Count * .95)]:F3}, " : "") +
                    $"max={metrics.edgeMax:F3}, trianglesOutside0.5-2x={metrics.stretched}, reversed={metrics.reversed} [{string.Join(" ", reversedAt.Select(r => r.ToString("F3")))}]";

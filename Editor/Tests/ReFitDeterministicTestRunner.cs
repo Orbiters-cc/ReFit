@@ -2164,7 +2164,8 @@ namespace Orbiters.ReFit.Editor.Tests
             var result = ReFitCaseValidation.Run(ReFitCaseValidation.Onesie, "deterministic", true, "none");
             var rest = result.metrics["rest"];
             // Before: the buttocks, inner thighs and crotch showed through (2168 samples over 3 mm inside, up to 98 mm deep).
-            AssertLessOrEqual(rest.inside3mm, 1250, $"Onesie clips at rest: {rest.inside3mm} samples over 3 mm inside, worst {rest.worstMm:F1} mm.");
+            // Under a tuft lying over the fabric counts as inside the body too (1400 samples): the skin itself is what must not clip.
+            AssertLessOrEqual(rest.inSkin3mm, 40, $"Onesie clips at rest: {rest.inSkin3mm} samples over 3 mm inside the skin, worst {rest.worstMm:F1} mm.");
             AssertLessOrEqual(rest.worstMm, 55f, $"Onesie clips {rest.worstMm:F1} mm deep at rest.");
         }
 

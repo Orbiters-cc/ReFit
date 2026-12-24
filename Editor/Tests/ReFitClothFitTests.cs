@@ -189,6 +189,28 @@ namespace Orbiters.ReFit.Editor.Tests
             }
         }
 
+        [Test]
+        public void AStripHangingOffTheClothingFollowsItIntoABodyShape()
+        {
+            var body = Shell(Vector3.zero, Radius, 32, 64);
+            var under = Sphere(Vector3.zero, Radius + Room, 32, 64);
+            var strip = Sphere(Vector3.zero, Radius + .07f, 32, 64);
+            // Of the outer sphere, the triangles around the +x side only, 4 cm wide.
+            var hanging = Enumerable.Range(0, strip.triangles.Length / 3).Select(t => strip.triangles.Skip(t * 3).Take(3).ToArray())
+                .Where(t => t.All(v => strip.vertices[v].x > .08f && Mathf.Abs(strip.vertices[v].z) < .02f)).SelectMany(t => t);
+            var cloth = MeshSnapshot.FromWorld(under.vertices.Concat(strip.vertices).ToArray(), under.triangles.Concat(hanging.Select(v => v + under.vertices.Length)).ToArray(), true);
+            var cloths = new ReFitClothFit(cloth, Bindings(cloth, body), body, null, CancellationToken.None);
+            cloths.Rest(null, body, null, body.Index(), null, null);
+            cloths.PrepareShapes(null, body, null);
+            var move = cloths.Shape(body, body.worldVertices.Select(p => p.y > 0f ? Vector3.right * .05f : Vector3.zero).ToArray(), null, null, "step");
+            for (int v = 0; v < strip.vertices.Length; v++)
+            {
+                if (!(strip.vertices[v].x > .085f && Mathf.Abs(strip.vertices[v].z) < .015f)) continue;
+                var off = move[cloth.groupOfVertex[under.vertices.Length + v]] - move[cloth.groupOfVertex[v]];
+                Assert.That(off.magnitude, Is.LessThan(.009f), "The strip goes with the clothing under it.");
+            }
+        }
+
         private static Vector3[] Fit(MeshSnapshot source, MeshSnapshot cloth, MeshSnapshot target, bool resized, out ReFitClothFit fit)
         {
             fit = new ReFitClothFit(cloth, Bindings(cloth, source), source, null, CancellationToken.None) { resized = resized };

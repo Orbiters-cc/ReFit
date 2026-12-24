@@ -275,7 +275,7 @@ namespace Orbiters.ReFit
             if (!wrapping)
             {
                 for (int t = 0; t < targetCount; t++) grown[t] = (unmatched[t] || beyond[t] && covered[t]) && !head[t] && thick[t];
-                raised = Raise(start, target, grown);
+                raised = Raise(start, target, grown, main);
                 for (int g = 0; raised != null && g < groupCount; g++) { motions[g] += raised[g]; start[g] += raised[g]; }
             }
             // Only parts of the body and grown skin look at the start surface's normals.

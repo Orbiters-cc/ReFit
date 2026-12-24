@@ -16,7 +16,7 @@ namespace Orbiters.ReFit
         // How closely the fabric follows the motion asked of it; the reach of a push over it in the first rounds, and in those after,
         // which take it back by Settled of what the first pushed it off that motion, as far as the contacts let it.
         private const double FollowReach = .03, WideReach = .08, FineReach = .03;
-        private const int WideRounds = 8, FollowPasses = 2;
+        private const int WideRounds = 8, FollowPasses = 3;
         private const float Settled = .5f;
         // What the first rounds leave a contact lacking beyond this is no bump under the fabric but skin at odds with other skin.
         private const float FineMost = .014f;
@@ -150,7 +150,7 @@ namespace Orbiters.ReFit
                 float alone = (wish[g] - around[g]).sqrMagnitude / (Disagreement * Disagreement);
                 trust[g] = Mathf.Max(LeastTrust, reached / (1f + alone) / ((1f + distance * distance) * (1f + apart / (Disagreement * Disagreement))));
             });
-            var ties = Ties(authoredSurface, authoredIndex);
+            var ties = Ties(authoredSurface, authoredIndex, sourceIndex);
             follow = new ReFitElasticCloth(authored, groupTriangles, adjacency, trust, ties, FollowReach);
             elastic = new ReFitElasticCloth(authored, groupTriangles, adjacency, trust, ties, WideReach);
             var held = new float[groupCount];
@@ -163,8 +163,9 @@ namespace Orbiters.ReFit
             }
         }
 
-        // Each group of a separate piece, and of a lining, tied to the fabric it lies on.
-        private List<ReFitElasticCloth.Tie> Ties(MeshSnapshot surface, MeshBvh index)
+        // Each group of a separate piece, and of a lining, tied to the fabric it lies on; a piece hanging off other fabric (a lace), to
+        // the fabric between it and the skin.
+        private List<ReFitElasticCloth.Tie> Ties(MeshSnapshot surface, MeshBvh index, MeshBvh skin)
         {
             var piece = new int[groupCount];
             for (int g = 0; g < groupCount; g++) piece[g] = -1;
@@ -188,11 +189,19 @@ namespace Orbiters.ReFit
                 var other = index.ClosestPoint(authored[g], TieReach, TriangleRule.All.Labelled(pieceOfTriangle, null, piece[g]));
                 var lining = index.ClosestPoint(authored[g], TieReach, SurfaceRules.Facing(surface.FaceNormals, -surface.worldNormals[g], .5f));
                 var hit = other.Found && (!lining.Found || other.Distance <= lining.Distance) ? other : lining;
-                if (!hit.Found) return;
+                float reach = TieReach;
+                if (!hit.Found)
+                {
+                    var under = skin.ClosestPoint(authored[g], MaxReach);
+                    if (!under.Found) return;
+                    reach = under.Distance;
+                    hit = index.Ray(authored[g], (under.Position - authored[g]) / reach, reach, true, TriangleRule.All.Labelled(pieceOfTriangle, null, piece[g]));
+                    if (!hit.Found) return;
+                }
                 int t = hit.TriangleOrNone * 3;
                 int a = groupTriangles[t], b = groupTriangles[t + 1], c = groupTriangles[t + 2];
                 if (a == g || b == g || c == g) return;
-                float near = 1f - hit.Distance / TieReach;
+                float near = 1f - hit.Distance / reach;
                 found[g] = new ReFitElasticCloth.Tie { group = g, a = a, b = b, c = c, bary = hit.Bary, strength = near };
             });
             var ties = new List<ReFitElasticCloth.Tie>();
@@ -374,22 +383,27 @@ namespace Orbiters.ReFit
 
         // Over a part of the target's body the source has nothing of (a larger chest) or lies far beneath (larger hips), the fabric comes
         // out of it before any contact:
-        // how far per group, or null where none lies under one.
-        private Vector3[] Raise(Vector3[] start, MeshSnapshot target, bool[] grown)
+        // how far per group, or null where none lies under one. The way out meets that skin first: past other skin it is on its way
+        // through another limb.
+        private Vector3[] Raise(Vector3[] start, MeshSnapshot target, bool[] grown, bool[] main)
         {
             var triangles = new bool[target.triangles.Length / 3];
+            var solid = new bool[triangles.Length];
             bool any = false;
             for (int t = 0; t < triangles.Length; t++)
+            {
                 any |= triangles[t] = grown[target.triangles[t * 3]] || grown[target.triangles[t * 3 + 1]] || grown[target.triangles[t * 3 + 2]];
+                solid[t] = triangles[t] || main[target.triangles[t * 3]];
+            }
             if (!any) return null;
-            var index = MeshSnapshot.BuildIndex(target, triangles);
+            var index = MeshSnapshot.BuildIndex(target, solid);
             var surface = MeshSnapshot.FromWorld(start, groupTriangles, false);
             var up = FabricUp(surface, MeshSnapshot.BuildIndex(surface));
             var raise = new Vector3[groupCount];
             Parallel.For(0, groupCount, g =>
             {
-                var hit = index.Ray(start[g], up[g], GrownReach, true, SurfaceRules.Facing(target.FaceNormals, up[g], BulgeFacing));
-                if (hit.Found) raise[g] = up[g] * hit.Distance;
+                var hit = index.Ray(start[g], up[g], GrownReach);
+                if (hit.Found && triangles[hit.TriangleOrNone] && SurfaceRules.Faces(target.FaceNormals, hit.TriangleOrNone, up[g], BulgeFacing)) raise[g] = up[g] * hit.Distance;
             });
             DeltaField.Smooth(raise, graph, LiftPasses, .5f);
             return raise;

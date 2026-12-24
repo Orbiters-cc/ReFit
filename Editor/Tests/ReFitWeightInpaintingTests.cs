@@ -70,6 +70,19 @@ namespace Orbiters.ReFit.Editor.Tests
         }
 
         [Test]
+        public void ASolveCompiledGivesTheManagedBits()
+        {
+            if (!Unity.Burst.BurstCompiler.IsEnabled) Assert.Ignore("Burst compilation is off: nothing compiled to compare with.");
+            var (positions, triangles, known, viaBurst) = Tube(60, 40, 6);
+            var inpainting = new WeightInpainting(positions, triangles, known);
+            var viaManaged = (double[])viaBurst.Clone();
+            inpainting.Solve(viaBurst);
+            try { WeightInpainting.managed = true; inpainting.Solve(viaManaged); }
+            finally { WeightInpainting.managed = false; }
+            Assert.That(viaBurst, Is.EqualTo(viaManaged));
+        }
+
+        [Test]
         public void PartsWithNoKnownValueStayZero()
         {
             // Two tubes: the first with known ends, the second (separate) known only as zero at one end.

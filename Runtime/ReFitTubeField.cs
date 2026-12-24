@@ -23,21 +23,11 @@ namespace Orbiters.ReFit
         {
             var result = new ReFitTubeField(asset.GroupCount);
             if (!enabled || asset.groupAdjacency == null) return result;
-            var visited = new bool[asset.GroupCount];
-            var edges = new Dictionary<long, int>();
-            var faces = new int[asset.GroupCount];
-            for (int t = 0; t < asset.triangles.Length; t += 3)
-            {
-                faces[asset.groupOfVertex[asset.triangles[t]]]++;
-                for (int j = 0; j < 3; j++)
-                {
-                    int a = asset.groupOfVertex[asset.triangles[t + j]];
-                    int b = asset.groupOfVertex[asset.triangles[t + (j + 1) % 3]];
-                    long key = Edge(a, b);
-                    edges.TryGetValue(key, out int count);
-                    edges[key] = count + 1;
-                }
-            }
+            int groupCount = asset.GroupCount;
+            var visited = new bool[groupCount];
+            var uneven = asset.EdgeGroups().uneven;
+            var faces = new int[groupCount];
+            for (int t = 0; t < asset.triangles.Length; t += 3) faces[asset.groupOfVertex[asset.triangles[t]]]++;
             for (int seed = 0; seed < visited.Length; seed++)
             {
                 if (visited[seed]) continue;
@@ -48,10 +38,10 @@ namespace Orbiters.ReFit
                 while (queue.Count > 0)
                 {
                     int g = queue.Dequeue(); component.Add(g); faceCount += faces[g];
+                    if (uneven[g]) closed = false;
                     foreach (int n in asset.groupAdjacency[g])
                     {
                         if (g < n) edgeCount++;
-                        if (!edges.TryGetValue(Edge(g, n), out int count) || count != 2) closed = false;
                         if (!visited[n]) { visited[n] = true; queue.Enqueue(n); }
                     }
                 }
@@ -184,7 +174,5 @@ namespace Orbiters.ReFit
             }
             return inverse;
         }
-
-        private static long Edge(int a, int b) => ((long)Math.Min(a, b) << 32) | (uint)Math.Max(a, b);
     }
 }

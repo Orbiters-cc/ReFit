@@ -380,6 +380,9 @@ namespace Orbiters.ReFit
             // on makes. Registrations computed so are cached under a key of their own (ReFitBodyRegistration.Build).
             // Compiles every hierarchy query before the first parallel pass (a one-time stall per editor session the first time
             // Burst meets them, under the progress bar; MeshBvh.WarmUp): no result of the run mixes managed and Burst code.
+            ReFitRegistrationLoops.WarmUp();
+            ReFitFieldLoops.WarmUp();
+            WeightInpainting.WarmUp();
             if (!MeshBvh.WarmUp())
                 report.Warn("burst-off", "Burst compilation is off (Jobs > Burst) or failed: ReFit runs slower, and its surface queries may round differently, so results can differ slightly from a machine with Burst on.");
 
@@ -1465,15 +1468,16 @@ namespace Orbiters.ReFit
         // Mean distance of (a sample of) points to a surface, up to 30 cm each.
         private static float MeanDistance(Vector3[] points, MeshBvh surface)
         {
-            int step = Mathf.Max(1, points.Length / 4000), count = 0;
-            double total = 0;
-            for (int i = 0; i < points.Length; i += step)
+            int step = Mathf.Max(1, points.Length / 4000);
+            var distances = new float[(points.Length + step - 1) / step];
+            Parallel.For(0, distances.Length, i =>
             {
-                var hit = surface.ClosestPoint(points[i], .3f);
-                total += hit.Found ? hit.Distance : .3f;
-                count++;
-            }
-            return count > 0 ? (float)(total / count) : 0f;
+                var hit = surface.ClosestPoint(points[i * step], .3f);
+                distances[i] = hit.Found ? hit.Distance : .3f;
+            });
+            double total = 0;
+            foreach (float distance in distances) total += distance;
+            return distances.Length > 0 ? (float)(total / distances.Length) : 0f;
         }
 
         // Two bodies whose vertices lie within this of each other (same topology) are the same body.
@@ -1933,7 +1937,7 @@ namespace Orbiters.ReFit
                 perBone[k] = body.bones[k] != null && boneRegions.TryGetValue(body.bones[k], out var r) ? r : BodyRegion.Unknown;
             Parallel.For(0, triCount, t =>
             {
-                var shares = new float[6];
+                Span<float> shares = stackalloc float[6];
                 float total = 0f;
                 for (int corner = 0; corner < 3; corner++)
                 {
@@ -1967,7 +1971,7 @@ namespace Orbiters.ReFit
             return result;
         }
 
-        private static void AddRegionShare(float[] shares, ref float total, BodyRegion[] perBone, int index, float weight)
+        private static void AddRegionShare(Span<float> shares, ref float total, BodyRegion[] perBone, int index, float weight)
         {
             if (weight <= 0f || index < 0 || index >= perBone.Length || perBone[index] == BodyRegion.Unknown) return;
             shares[(int)perBone[index]] += weight;
@@ -2070,17 +2074,17 @@ namespace Orbiters.ReFit
             var tangentsIn = asset.baseTangents;
             var normals = new Vector3[n];
             var tangents = tangentsIn != null ? new Vector3[n] : null;
-            for (int i = 0; i < n; i++)
+            Parallel.For(0, n, i =>
             {
-                if (weldedBefore[i] == weldedAfter[i]) continue;
+                if (weldedBefore[i] == weldedAfter[i]) return;
                 var under = baseDeltas == null ? Quaternion.identity : Quaternion.FromToRotation(weldedRest[i], weldedBefore[i]);
                 var turn = Quaternion.FromToRotation(weldedBefore[i], weldedAfter[i]);
                 var normal = under * asset.baseNormals[i];
                 normals[i] = turn * normal - normal;
-                if (tangents == null) continue;
+                if (tangents == null) return;
                 var tangent = under * new Vector3(tangentsIn[i].x, tangentsIn[i].y, tangentsIn[i].z);
                 tangents[i] = turn * tangent - tangent;
-            }
+            });
             return (normals, tangents);
         }
 

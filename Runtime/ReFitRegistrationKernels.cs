@@ -46,9 +46,69 @@ namespace Orbiters.ReFit
         public static void Direction(double* p, double* z, double beta0, double beta1, double beta2, int active, int begin, int end) =>
             Code.Direction(p, z, beta0, beta1, beta2, active, begin, end);
 
+        [BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard, CompileSynchronously = true)]
+        public static void SolveCoarse(int count, int* start, int* next, double* edges, double* diagonal, double stiffness, int iterations,
+            double* e, double* r, double* z, double* p, double* q) =>
+            Code.SolveCoarse(count, start, next, edges, diagonal, stiffness, iterations, e, r, z, p, q);
+
         /// <summary>The loops as written: what Burst compiles behind the entries, and what Mono runs when called directly.</summary>
         internal static class Code
         {
+            /// <summary>
+            /// The coarse system (<see cref="ReFitBodyRegistration.Coarse"/>) by conjugate gradients with a diagonal
+            /// preconditioner, each axis its own: <paramref name="e"/> (zero on entry) gets the solution for the right side
+            /// <paramref name="r"/> (overwritten); z, p and q are scratch, all interleaved by axis.
+            /// </summary>
+            public static void SolveCoarse(int count, int* start, int* next, double* edges, double* diagonal, double stiffness, int iterations,
+                double* e, double* r, double* z, double* p, double* q)
+            {
+                double rz0 = 0, rz1 = 0, rz2 = 0;
+                for (int c = 0; c < count; c++)
+                {
+                    int k = 3 * c;
+                    p[k] = z[k] = r[k] / diagonal[c];
+                    p[k + 1] = z[k + 1] = r[k + 1] / diagonal[c];
+                    p[k + 2] = z[k + 2] = r[k + 2] / diagonal[c];
+                    rz0 += r[k] * z[k]; rz1 += r[k + 1] * z[k + 1]; rz2 += r[k + 2] * z[k + 2];
+                }
+                bool active0 = rz0 > 1e-30, active1 = rz1 > 1e-30, active2 = rz2 > 1e-30;
+                for (int iteration = 0; iteration < iterations && (active0 || active1 || active2); iteration++)
+                {
+                    double pq0 = 0, pq1 = 0, pq2 = 0;
+                    for (int c = 0; c < count; c++)
+                    {
+                        double s0 = 0, s1 = 0, s2 = 0;
+                        int last = start[c + 1];
+                        for (int i = start[c]; i < last; i++)
+                        {
+                            int j = 3 * next[i];
+                            s0 += edges[i] * p[j]; s1 += edges[i] * p[j + 1]; s2 += edges[i] * p[j + 2];
+                        }
+                        int k = 3 * c;
+                        q[k] = diagonal[c] * p[k] - stiffness * s0;
+                        q[k + 1] = diagonal[c] * p[k + 1] - stiffness * s1;
+                        q[k + 2] = diagonal[c] * p[k + 2] - stiffness * s2;
+                        pq0 += p[k] * q[k]; pq1 += p[k + 1] * q[k + 1]; pq2 += p[k + 2] * q[k + 2];
+                    }
+                    active0 = active0 && !(pq0 <= 0); active1 = active1 && !(pq1 <= 0); active2 = active2 && !(pq2 <= 0);
+                    double alpha0 = active0 ? rz0 / pq0 : 0, alpha1 = active1 ? rz1 / pq1 : 0, alpha2 = active2 ? rz2 / pq2 : 0;
+                    double next0 = 0, next1 = 0, next2 = 0;
+                    for (int c = 0; c < count; c++)
+                    {
+                        int k = 3 * c;
+                        e[k] += alpha0 * p[k]; r[k] -= alpha0 * q[k]; z[k] = r[k] / diagonal[c];
+                        e[k + 1] += alpha1 * p[k + 1]; r[k + 1] -= alpha1 * q[k + 1]; z[k + 1] = r[k + 1] / diagonal[c];
+                        e[k + 2] += alpha2 * p[k + 2]; r[k + 2] -= alpha2 * q[k + 2]; z[k + 2] = r[k + 2] / diagonal[c];
+                        next0 += r[k] * z[k]; next1 += r[k + 1] * z[k + 1]; next2 += r[k + 2] * z[k + 2];
+                    }
+                    double beta0 = 0, beta1 = 0, beta2 = 0;
+                    if (active0) { beta0 = next0 / rz0; rz0 = next0; active0 = !(rz0 <= 1e-30); }
+                    if (active1) { beta1 = next1 / rz1; rz1 = next1; active1 = !(rz1 <= 1e-30); }
+                    if (active2) { beta2 = next2 / rz2; rz2 = next2; active2 = !(rz2 <= 1e-30); }
+                    Direction(p, z, beta0, beta1, beta2, (active0 ? 1 : 0) | (active1 ? 2 : 0) | (active2 ? 4 : 0), 0, count);
+                }
+            }
+
             /// <summary>
             /// output = A input over nodes [begin, end), A = diag(weight + anchor + stiffness degree) - stiffness adjacency; with
             /// <paramref name="dot"/>, partial[0..2] = the range's input . output per axis.
@@ -142,6 +202,20 @@ namespace Orbiters.ReFit
     {
         internal static bool managed;
 
+        /// <summary>
+        /// Every entry once, over no node, on this thread: an entry compiles synchronously only for the thread first calling
+        /// it, and threads calling it meanwhile run it as managed code (the same bits, many times slower).
+        /// </summary>
+        public static void WarmUp()
+        {
+            double* partial = stackalloc double[9];
+            ReFitRegistrationKernels.Multiply(null, null, null, null, null, 0, 0, 0, 0, 0, partial);
+            ReFitRegistrationKernels.Start(null, null, null, null, null, null, 0, 0, partial);
+            ReFitRegistrationKernels.Step(null, null, null, null, null, null, 0, 0, 0, 0, 0, partial);
+            ReFitRegistrationKernels.Direction(null, null, 0, 0, 0, 0, 0, 0);
+            ReFitRegistrationKernels.SolveCoarse(0, null, null, null, null, 0, 0, null, null, null, null, null);
+        }
+
         public static void Multiply(double* input, double* output, int* start, int* next, float* weights, double anchor, double stiffness,
             int begin, int end, int dot, double* partial)
         {
@@ -166,6 +240,13 @@ namespace Orbiters.ReFit
         {
             if (managed) ReFitRegistrationKernels.Code.Direction(p, z, beta0, beta1, beta2, active, begin, end);
             else ReFitRegistrationKernels.Direction(p, z, beta0, beta1, beta2, active, begin, end);
+        }
+
+        public static void SolveCoarse(int count, int* start, int* next, double* edges, double* diagonal, double stiffness, int iterations,
+            double* e, double* r, double* z, double* p, double* q)
+        {
+            if (managed) ReFitRegistrationKernels.Code.SolveCoarse(count, start, next, edges, diagonal, stiffness, iterations, e, r, z, p, q);
+            else ReFitRegistrationKernels.SolveCoarse(count, start, next, edges, diagonal, stiffness, iterations, e, r, z, p, q);
         }
     }
 }

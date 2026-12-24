@@ -99,7 +99,7 @@ namespace Orbiters.ReFit.Editor.Tests
             foreach (var problem in new[] { Problem(300, 160, 4), WithNeighbours(9) })
             {
                 var (nodes, triangles, weights, targets) = problem;
-                var graph = ReFitBodyRegistration.Graph.Build(triangles, nodes.Length);
+                var graph = GroupGraph.OfTriangles(triangles, nodes.Length);
                 var coarse = ReFitBodyRegistration.Coarse.Build(nodes, graph, ReFitBodyRegistration.CoarseCell);
                 foreach (float stiffness in new[] { 60f, 4f })
                 {
@@ -128,7 +128,7 @@ namespace Orbiters.ReFit.Editor.Tests
         public void ACoarseNodeNeverTiesTwoSurfacesTogether()
         {
             var (nodes, triangles, _, _) = WithNeighbours(3);
-            var graph = ReFitBodyRegistration.Graph.Build(triangles, nodes.Length);
+            var graph = GroupGraph.OfTriangles(triangles, nodes.Length);
             var coarse = ReFitBodyRegistration.Coarse.Build(nodes, graph, ReFitBodyRegistration.CoarseCell);
             // The connected parts of the skin (union of its edges).
             var root = new int[nodes.Length];

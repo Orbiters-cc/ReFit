@@ -3,6 +3,7 @@
   "rootNamespace": "Orbiters.ReFit",
   "references": [
     "Orbiters.Toolkit",
+    "Unity.Mathematics",
     "Unity.Burst"
   ],
   "includePlatforms": [],

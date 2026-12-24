@@ -28,7 +28,7 @@ namespace Orbiters.ReFit
         /// <summary>Per-vertex world skinning matrix M(v): world = M(v) * local.</summary>
         public Matrix4x4[] skinMatrices;
         private Matrix4x4[] inverseSkinMatrices;
-        private readonly object inverseLock = new object();
+        private readonly object derivedLock = new object();
 
         /// <summary>
         /// The inverses of <see cref="skinMatrices"/>, computed once per snapshot (each transferred shape frame un-skins
@@ -36,7 +36,7 @@ namespace Orbiters.ReFit
         /// </summary>
         public Matrix4x4[] InverseSkinMatrices()
         {
-            lock (inverseLock)
+            lock (derivedLock)
             {
                 if (inverseSkinMatrices != null && inverseSkinMatrices.Length == skinMatrices.Length) return inverseSkinMatrices;
                 var matrices = skinMatrices;
@@ -66,6 +66,27 @@ namespace Orbiters.ReFit
         /// <summary>Neighbor group ids of each group (via triangle edges).</summary>
         public List<int>[] groupAdjacency;
         public int GroupCount => groupRep != null ? groupRep.Length : 0;
+
+        private (bool[] open, bool[] uneven) edgeGroups;
+
+        /// <summary>
+        /// The groups on an edge of a single triangle (<c>open</c>: a hem), and those on an edge that is not between exactly two
+        /// (<c>uneven</c>: a hem, or where sheets meet; a part of the mesh without any is closed). Computed once per snapshot,
+        /// thread safe, not to be written.
+        /// </summary>
+        internal (bool[] open, bool[] uneven) EdgeGroups()
+        {
+            lock (derivedLock)
+            {
+                if (edgeGroups.open != null) return edgeGroups;
+                var corners = new int[triangles.Length];
+                for (int i = 0; i < corners.Length; i++) corners[i] = groupOfVertex[triangles[i]];
+                var open = new bool[GroupCount];
+                var uneven = new bool[GroupCount];
+                GroupGraph.OfTriangles(corners, open.Length, open, uneven);
+                return edgeGroups = (open, uneven);
+            }
+        }
 
         /// <summary>
         /// Triangles of skin enclosed in another part of the same body (see <see cref="HideEnclosedSkin"/>), or null.
@@ -359,8 +380,9 @@ namespace Orbiters.ReFit
                     }
                 }
             }
-            foreach (int v in corners)
+            Parallel.For(0, corners.Count, corner =>
             {
+                int v = corners[corner];
                 var sum = Vector3.zero;
                 for (int e = surface.triangleStart[v]; e < surface.triangleStart[v + 1]; e++)
                 {
@@ -370,7 +392,7 @@ namespace Orbiters.ReFit
                 }
                 var unit = Unit(sum);
                 normals[v] = unit != Vector3.zero ? unit : Vector3.up;
-            }
+            });
             var snap = new MeshSnapshot
             {
                 localVertices = vertices,
@@ -383,15 +405,10 @@ namespace Orbiters.ReFit
                 baseNormals = normals,
             };
             var faceNormals = (Vector3[])rest.FaceNormals.Clone();
-            var done = new bool[faceNormals.Length];
-            foreach (int v in corners)
-                for (int e = surface.triangleStart[v]; e < surface.triangleStart[v + 1]; e++)
-                {
-                    int t = surface.trianglesOf[e];
-                    if (done[t]) continue;
-                    done[t] = true;
-                    faceNormals[t] = snap.ComputeFaceNormal(t);
-                }
+            Parallel.For(0, faceNormals.Length, t =>
+            {
+                if (marked[triangles[t * 3]] || marked[triangles[t * 3 + 1]] || marked[triangles[t * 3 + 2]]) faceNormals[t] = snap.ComputeFaceNormal(t);
+            });
             snap.FaceNormals = faceNormals;
             return snap;
         }
@@ -461,18 +478,10 @@ namespace Orbiters.ReFit
             if (worldVertices != null && worldVertices.Length == vertexCount)
             {
                 // The vertices on open edges (an edge of one triangle), once vertices at the same mesh position are one.
-                var edgeUse = new Dictionary<(int, int), int>(triangles.Length);
-                for (int t = 0; t + 2 < triangles.Length; t += 3)
-                    for (int k = 0; k < 3; k++)
-                    {
-                        int a = Find(triangles[t + k]), b = Find(triangles[t + (k + 1) % 3]);
-                        if (a == b) continue;
-                        var key = a < b ? (a, b) : (b, a);
-                        edgeUse[key] = edgeUse.TryGetValue(key, out int used) ? used + 1 : 1;
-                    }
+                var welded = new int[triangles.Length];
+                for (int i = 0; i < welded.Length; i++) welded[i] = Find(triangles[i]);
                 var onOpenEdge = new bool[vertexCount];
-                foreach (var edge in edgeUse)
-                    if (edge.Value == 1) { onOpenEdge[edge.Key.Item1] = true; onOpenEdge[edge.Key.Item2] = true; }
+                GroupGraph.OfTriangles(welded, vertexCount, onOpenEdge);
                 for (int i = 0; i < vertexCount; i++) onOpenEdge[i] = onOpenEdge[Find(i)];
 
                 var cells = new Dictionary<Vector3Int, List<int>>();
@@ -514,24 +523,12 @@ namespace Orbiters.ReFit
             groupRep = reps.ToArray();
             groupMembers = members.ToArray();
 
-            var adjacency = new HashSet<int>[reps.Count];
-            for (int g = 0; g < adjacency.Length; g++) adjacency[g] = new HashSet<int>();
-            for (int t = 0; t < triangles.Length; t += 3)
-            {
-                int ga = groupOfVertex[triangles[t]];
-                int gb = groupOfVertex[triangles[t + 1]];
-                int gc = groupOfVertex[triangles[t + 2]];
-                if (ga != gb) { adjacency[ga].Add(gb); adjacency[gb].Add(ga); }
-                if (gb != gc) { adjacency[gb].Add(gc); adjacency[gc].Add(gb); }
-                if (ga != gc) { adjacency[ga].Add(gc); adjacency[gc].Add(ga); }
-            }
-            groupAdjacency = new List<int>[adjacency.Length];
-            // Sorted: every smoothing pass sums neighbours in this order, which must not be a hash set's.
-            for (int g = 0; g < adjacency.Length; g++)
-            {
-                groupAdjacency[g] = new List<int>(adjacency[g]);
-                groupAdjacency[g].Sort();
-            }
+            var groupTriangles = new int[triangles.Length];
+            for (int i = 0; i < groupTriangles.Length; i++) groupTriangles[i] = groupOfVertex[triangles[i]];
+            var graph = GroupGraph.OfTriangles(groupTriangles, reps.Count);
+            groupAdjacency = new List<int>[reps.Count];
+            for (int g = 0; g < groupAdjacency.Length; g++)
+                groupAdjacency[g] = new List<int>(new System.ArraySegment<int>(graph.next, graph.start[g], graph.Degree(g)));
         }
 
         // ------------------------------------------------------------------

@@ -17,7 +17,7 @@ namespace Orbiters.ReFit
         public readonly int[] next;
         public int Count => start.Length - 1;
 
-        private GroupGraph(int[] start, int[] next)
+        public GroupGraph(int[] start, int[] next)
         {
             this.start = start;
             this.next = next;
@@ -31,6 +31,53 @@ namespace Orbiters.ReFit
             for (int g = 0; g < adjacency.Length; g++) adjacency[g].CopyTo(next, start[g]);
             return new GroupGraph(start, next);
         }
+
+        /// <summary>
+        /// The edges of <paramref name="triangles"/> (their corners' groups) between <paramref name="count"/> groups, each group's
+        /// neighbours once and ascending: what sums over them adds in one order, whatever the triangles' order.
+        /// <paramref name="open"/>, one per group, marks the groups on an edge of a single triangle; <paramref name="uneven"/>
+        /// those on an edge of any number of triangles but two.
+        /// </summary>
+        public static GroupGraph OfTriangles(int[] triangles, int count, bool[] open = null, bool[] uneven = null)
+        {
+            var ends = new int[count + 1];
+            void Each(Action<int, int> edge)
+            {
+                for (int t = 0; t + 2 < triangles.Length; t += 3)
+                    for (int k = 0; k < 3; k++)
+                    {
+                        int a = triangles[t + k], b = triangles[t + (k + 1) % 3];
+                        if (a == b) continue;
+                        edge(a, b);
+                        edge(b, a);
+                    }
+            }
+            Each((a, _) => ends[a + 1]++);
+            for (int g = 0; g < count; g++) ends[g + 1] += ends[g];
+            var all = new int[ends[count]];
+            var fill = (int[])ends.Clone();
+            Each((a, b) => all[fill[a]++] = b);
+            // An edge is met once from each of its triangles: kept once.
+            var start = new int[count + 1];
+            int kept = 0;
+            for (int g = 0; g < count; g++)
+            {
+                Array.Sort(all, ends[g], ends[g + 1] - ends[g]);
+                for (int i = ends[g]; i < ends[g + 1];)
+                {
+                    int other = all[i], first = i;
+                    while (i < ends[g + 1] && all[i] == other) i++;
+                    if (open != null && i == first + 1) open[g] = true;
+                    if (uneven != null && i != first + 2) uneven[g] = true;
+                    all[kept++] = other;
+                }
+                start[g + 1] = kept;
+            }
+            Array.Resize(ref all, kept);
+            return new GroupGraph(start, all);
+        }
+
+        public int Degree(int g) => start[g + 1] - start[g];
     }
 
     /// <summary>
@@ -91,6 +138,9 @@ namespace Orbiters.ReFit
     internal static unsafe class ReFitFieldLoops
     {
         internal static bool managed;
+
+        /// <summary>The entry once, over no group, on this thread (see <see cref="ReFitRegistrationLoops.WarmUp"/>).</summary>
+        public static void WarmUp() => ReFitFieldKernels.Smooth(null, null, null, null, 0, 0, 0);
 
         // Groups per Burst call: a fixed split (any split gives the same bits, see ReFitFieldKernels).
         internal const int Range = 1024;

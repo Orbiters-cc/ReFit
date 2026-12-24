@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using Unity.Burst;
+using Orbiters.Toolkit.Meshes;
 using UnityEngine;
+using Unity.Mathematics;
 
 namespace Orbiters.ReFit
 {
@@ -46,16 +48,16 @@ namespace Orbiters.ReFit
         /// <summary>The area around each group (metres²).</summary>
         public readonly double[] area;
         private readonly int[] start, next;
-        private readonly double[] edge, total, diagonal, trust;
+        private readonly double[] edge, total, diagonal, trust, bending;
         private readonly Tie[] ties;
-        private readonly double bend, stretch;
+        private readonly double stretch;
 
         /// <param name="trust">Per group, how much its wish counts (1: fully).</param>
         /// <param name="reach">The reach of a push over the fabric (metres).</param>
         public ReFitElasticCloth(Vector3[] positions, int[] triangles, IReadOnlyList<int>[] adjacency, float[] trust, List<Tie> ties, double reach)
         {
             stretch = Stretch * reach * (Stretch * reach);
-            bend = reach * reach * reach * reach;
+            double bend = reach * reach * reach * reach;
             count = positions.Length;
             this.ties = ties.ToArray();
             area = new double[count];
@@ -87,8 +89,10 @@ namespace Orbiters.ReFit
                 }
             this.trust = new double[count];
             diagonal = new double[count];
+            bending = new double[count];
             for (int g = 0; g < count; g++)
             {
+                bending[g] = bend / area[g];
                 this.trust[g] = trust[g] * area[g];
                 double d = this.trust[g] + stretch * total[g] + bend * total[g] * total[g] / area[g];
                 for (int e = start[g]; e < start[g + 1]; e++) d += bend * edge[e] * edge[e] / area[next[e]];
@@ -111,29 +115,48 @@ namespace Orbiters.ReFit
                 if (next[e] == to) { edge[e] += weight; return; }
         }
 
-        /// <summary>
-        /// The displacement of least energy for these wishes and contacts, from <paramref name="move"/> (a guess, replaced). On the
-        /// calling thread, in a fixed order: the same bits every time. Returns the iterations taken.
-        /// </summary>
-        /// <param name="tolerance">Stops once the residual is this small a part of the first one's scale.</param>
-        public unsafe int Solve(double[] move, Vector3[] wish, List<Contact> contacts, int most, double tolerance = 1e-5)
+        // One per drape, never shared between concurrently solved shape frames.
+        public sealed class Workspace
         {
-            var held = contacts.ToArray();
-            var work = new double[count * 3 * 6 + count * 6];
-            var wishes = new double[count * 3];
-            for (int g = 0; g < count; g++) { wishes[3 * g] = wish[g].x; wishes[3 * g + 1] = wish[g].y; wishes[3 * g + 2] = wish[g].z; }
-            fixed (double* u = move, m = wishes, pwork = work, pedge = edge, ptotal = total, parea = area, pdiagonal = diagonal, ptrust = trust)
+            internal readonly double[] work, wishes;
+            internal Contact[] held = Array.Empty<Contact>();
+
+            public Workspace(Vector3[] wish)
+            {
+                work = new double[wish.Length * 24];
+                wishes = new double[wish.Length * 3];
+                for (int g = 0; g < wish.Length; g++)
+                {
+                    wishes[3 * g] = wish[g].x;
+                    wishes[3 * g + 1] = wish[g].y;
+                    wishes[3 * g + 2] = wish[g].z;
+                }
+            }
+        }
+
+        public int Solve(double[] move, Vector3[] wish, List<Contact> contacts, int most, double tolerance = 1e-5) =>
+            Solve(move, new Workspace(wish), contacts, most, tolerance);
+
+        /// <summary>Warm-start from move, solving in a fixed order on the calling thread.</summary>
+        public unsafe int Solve(double[] move, Workspace scratch, List<Contact> contacts, int most, double tolerance = 1e-5)
+        {
+            if (move.Length != count * 3 || scratch.wishes.Length != move.Length) throw new ArgumentException("Expected one motion per group.");
+            if (scratch.held.Length < contacts.Count) scratch.held = new Contact[contacts.Capacity];
+            contacts.CopyTo(scratch.held);
+            fixed (double* u = move, m = scratch.wishes, pwork = scratch.work, pedge = edge, ptotal = total, pbend = bending, pdiagonal = diagonal, ptrust = trust)
             fixed (int* pstart = start, pnext = next)
             fixed (Tie* pties = ties)
-            fixed (Contact* pheld = held)
+            fixed (Contact* pheld = scratch.held)
             {
                 var system = new ReFitElasticKernels.Terms
                 {
-                    count = count, start = pstart, next = pnext, edge = pedge, total = ptotal, area = parea, diagonal = pdiagonal, trust = ptrust,
-                    ties = pties, tieCount = ties.Length, contacts = pheld, contactCount = held.Length,
-                    bend = bend, stretch = stretch,
+                    count = count, start = pstart, next = pnext, edge = pedge, total = ptotal, bending = pbend, diagonal = pdiagonal, trust = ptrust,
+                    ties = pties, tieCount = ties.Length, contacts = pheld, contactCount = contacts.Count,
+                    stretch = stretch,
                 };
-                return ReFitElasticKernels.Solve(&system, u, m, pwork, most, tolerance);
+                return MeshBvh.QueriesCompiled
+                    ? ReFitElasticKernels.SolveCompiled(&system, u, m, pwork, most, tolerance)
+                    : ReFitElasticKernels.Solve(&system, u, m, pwork, most, tolerance);
             }
         }
     }
@@ -146,19 +169,20 @@ namespace Orbiters.ReFit
         {
             public int count, tieCount, contactCount;
             public int* start, next;
-            public double* edge, total, area, diagonal, trust;
+            public double* edge, total, bending, diagonal, trust;
             public ReFitElasticCloth.Tie* ties;
             public ReFitElasticCloth.Contact* contacts;
-            public double bend, stretch;
+            public double stretch;
         }
 
-        public delegate int SolveFn(Terms* s, double* u, double* wish, double* work, int most, double tolerance);
+        [BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard, CompileSynchronously = true)]
+        public static int SolveCompiled(Terms* s, double* u, double* wish, double* work, int most, double tolerance) =>
+            Solve(s, u, wish, work, most, tolerance);
 
         /// <summary>
         /// Conjugate gradients preconditioned by each group's own 3x3 block (its contacts tie its axes), from u.
         /// <paramref name="work"/>: six vectors of 3 per group, then six values per group.
         /// </summary>
-        [BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard, CompileSynchronously = true)]
         public static int Solve(Terms* s, double* u, double* wish, double* work, int most, double tolerance)
         {
             int n = s->count, size = 3 * n;
@@ -229,34 +253,22 @@ namespace Orbiters.ReFit
         // output = A input; l: room for a vector.
         private static void Multiply(Terms* s, double* input, double* output, double* l)
         {
-            int n = s->count;
-            Laplacian(s, input, l);
-            // output = L (bend M^-1 l + stretch input) + trust input
-            for (int g = 0; g < n; g++)
-            {
-                double w = s->bend / s->area[g];
-                int k = 3 * g;
-                l[k] = w * l[k] + s->stretch * input[k];
-                l[k + 1] = w * l[k + 1] + s->stretch * input[k + 1];
-                l[k + 2] = w * l[k + 2] + s->stretch * input[k + 2];
-            }
-            Laplacian(s, l, output);
-            for (int g = 0; g < n; g++)
-            {
-                int k = 3 * g;
-                double a = s->trust[g];
-                output[k] += a * input[k]; output[k + 1] += a * input[k + 1]; output[k + 2] += a * input[k + 2];
-            }
+            // Fold the diagonal terms into the two stencil traversals. Each row accumulates
+            // three coordinates together, always in its original neighbour order.
+            var v = (double3*)input;
+            var temp = (double3*)l;
+            var result = (double3*)output;
+            for (int g = 0; g < s->count; g++)
+                temp[g] = s->bending[g] * Laplacian(s, v, g) + s->stretch * v[g];
+            for (int g = 0; g < s->count; g++)
+                result[g] = Laplacian(s, temp, g) + s->trust[g] * v[g];
             for (int i = 0; i < s->tieCount; i++)
             {
                 var t = s->ties[i];
                 double x = t.bary.x, y = t.bary.y, z = t.bary.z, w = t.strength;
-                for (int k = 0; k < 3; k++)
-                {
-                    double apart = w * (input[3 * t.group + k] - x * input[3 * t.a + k] - y * input[3 * t.b + k] - z * input[3 * t.c + k]);
-                    output[3 * t.group + k] += apart;
-                    output[3 * t.a + k] -= apart * x; output[3 * t.b + k] -= apart * y; output[3 * t.c + k] -= apart * z;
-                }
+                double3 apart = w * (v[t.group] - x * v[t.a] - y * v[t.b] - z * v[t.c]);
+                result[t.group] += apart;
+                result[t.a] -= apart * x; result[t.b] -= apart * y; result[t.c] -= apart * z;
             }
             for (int i = 0; i < s->contactCount; i++)
             {
@@ -273,21 +285,12 @@ namespace Orbiters.ReFit
             }
         }
 
-        private static void Laplacian(Terms* s, double* input, double* output)
+        private static double3 Laplacian(Terms* s, double3* input, int g)
         {
-            for (int g = 0; g < s->count; g++)
-            {
-                double x = 0, y = 0, z = 0;
-                for (int e = s->start[g]; e < s->start[g + 1]; e++)
-                {
-                    double w = s->edge[e];
-                    double* o = input + 3 * s->next[e];
-                    x += w * o[0]; y += w * o[1]; z += w * o[2];
-                }
-                double t = s->total[g];
-                int k = 3 * g;
-                output[k] = t * input[k] - x; output[k + 1] = t * input[k + 1] - y; output[k + 2] = t * input[k + 2] - z;
-            }
+            double3 sum = default;
+            int first = s->start[g], end = s->start[g + 1];
+            for (int e = first; e < end; e++) sum += s->edge[e] * input[s->next[e]];
+            return s->total[g] * input[g] - sum;
         }
 
         // A symmetric positive 3x3 block (xx, xy, xz, yy, yz, zz) by its inverse.

@@ -354,7 +354,7 @@ namespace Orbiters.ReFit
             for (int n = 0; n < nodeCount; n++) nodes[n] = source.worldVertices[nodeVertex[n]];
             var triangles = new int[source.triangles.Length];
             for (int i = 0; i < triangles.Length; i++) triangles[i] = weld[source.triangles[i]];
-            var graph = Graph.Build(triangles, nodeCount);
+            var graph = GroupGraph.OfTriangles(triangles, nodeCount);
             var coarse = Coarse.Build(nodes, graph, CoarseCell);
 
             // A node's regions: every region of the triangles around it. Hidden skin (enclosed in another part) matches nothing.
@@ -423,13 +423,15 @@ namespace Orbiters.ReFit
                 confidence[i] = weights[weld[i]];
             }
 
+            var gapOf = new float[nodeCount];
+            Parallel.For(0, nodeCount, n =>
+            {
+                if (!visible[n]) return;
+                var hit = targetIndex.ClosestPoint(nodes[n] + move[n], .2f);
+                gapOf[n] = hit.Found ? hit.Distance : .2f;
+            });
             var gaps = new List<float>(nodeCount);
-            for (int n = 0; n < nodeCount; n++)
-                if (visible[n])
-                {
-                    var hit = targetIndex.ClosestPoint(nodes[n] + move[n], .2f);
-                    gaps.Add(hit.Found ? hit.Distance : .2f);
-                }
+            for (int n = 0; n < nodeCount; n++) if (visible[n]) gaps.Add(gapOf[n]);
             gaps.Sort();
             float median = gaps.Count > 0 ? gaps[gaps.Count / 2] : 0f;
             float p95 = gaps.Count > 0 ? gaps[Mathf.Min(gaps.Count - 1, (int)(gaps.Count * .95f))] : 0f;
@@ -439,38 +441,6 @@ namespace Orbiters.ReFit
             };
             Captured?.Invoke(result, target);
             return result;
-        }
-
-        /// <summary>The welded skin's edges as compressed rows: the neighbours of node i are next[start[i] .. start[i + 1]).</summary>
-        internal sealed class Graph
-        {
-            public int[] start, next;
-
-            public static Graph Build(int[] triangles, int count)
-            {
-                var sets = new HashSet<int>[count];
-                for (int n = 0; n < count; n++) sets[n] = new HashSet<int>();
-                for (int t = 0; t + 2 < triangles.Length; t += 3)
-                    for (int k = 0; k < 3; k++)
-                    {
-                        int a = triangles[t + k], b = triangles[t + (k + 1) % 3];
-                        if (a == b) continue;
-                        sets[a].Add(b);
-                        sets[b].Add(a);
-                    }
-                var graph = new Graph { start = new int[count + 1] };
-                for (int n = 0; n < count; n++) graph.start[n + 1] = graph.start[n] + sets[n].Count;
-                graph.next = new int[graph.start[count]];
-                // Sorted: the solver sums neighbours in this order, which must not be a hash set's.
-                for (int n = 0; n < count; n++)
-                {
-                    sets[n].CopyTo(graph.next, graph.start[n]);
-                    Array.Sort(graph.next, graph.start[n], sets[n].Count);
-                }
-                return graph;
-            }
-
-            public int Degree(int n) => start[n + 1] - start[n];
         }
 
         // Nodes are worked in at most this many ranges, whatever the machine: the dot products are summed per range, then over
@@ -490,7 +460,7 @@ namespace Orbiters.ReFit
         /// <see cref="CoarseCell"/> cubes, the same energy restricted to moves constant over each), which lowers the energy and
         /// never raises it, then iterates from there. Returns the iterations taken by the slowest axis.
         /// </summary>
-        internal static unsafe int Solve(Vector3[] move, float[] weights, Vector3[] targets, Graph graph, Coarse coarse, float stiffness, CancellationToken cancellation)
+        internal static unsafe int Solve(Vector3[] move, float[] weights, Vector3[] targets, GroupGraph graph, Coarse coarse, float stiffness, CancellationToken cancellation)
         {
             int n = move.Length;
             int ranges = Math.Max(1, Math.Min(n / 512 + 1, MaxRanges));
@@ -634,7 +604,7 @@ namespace Orbiters.ReFit
             private double[] cut;       // per cube, its edges to other cubes
             private double[] size;      // per cube, its nodes
 
-            public static Coarse Build(Vector3[] nodes, Graph graph, float cell)
+            public static Coarse Build(Vector3[] nodes, GroupGraph graph, float cell)
             {
                 int n = nodes.Length;
                 var coarse = new Coarse { of = new int[n] };
@@ -696,7 +666,7 @@ namespace Orbiters.ReFit
             }
 
             /// <summary>x += P e, e the coarse solve of P^T (b - Ax) (three interleaved axes; <paramref name="ax"/> holds A x).</summary>
-            public void Correct(double[] x, double[] b, double[] ax, float[] weights, float stiffness)
+            public unsafe void Correct(double[] x, double[] b, double[] ax, float[] weights, float stiffness)
             {
                 int n = of.Length;
                 var diagonal = new double[count];
@@ -709,75 +679,16 @@ namespace Orbiters.ReFit
                 }
                 for (int c = 0; c < count; c++) diagonal[c] += Anchor * size[c] + stiffness * cut[c];
 
-                void Multiply(double[] input, double[] output)
-                {
-                    for (int c = 0; c < count; c++)
-                    {
-                        double s0 = 0, s1 = 0, s2 = 0;
-                        for (int e = start[c]; e < start[c + 1]; e++)
-                        {
-                            int j = 3 * next[e];
-                            double weight = edges[e];
-                            s0 += weight * input[j]; s1 += weight * input[j + 1]; s2 += weight * input[j + 2];
-                        }
-                        int k = 3 * c;
-                        output[k] = diagonal[c] * input[k] - stiffness * s0;
-                        output[k + 1] = diagonal[c] * input[k + 1] - stiffness * s1;
-                        output[k + 2] = diagonal[c] * input[k + 2] - stiffness * s2;
-                    }
-                }
-
-                // Jacobi-preconditioned conjugate gradients per axis, from zero.
-                var e3 = new double[3 * count];
-                var r = rc;
-                var z = new double[3 * count];
-                var p = new double[3 * count];
-                var q = new double[3 * count];
-                var rz = new double[3];
-                for (int c = 0; c < count; c++)
-                    for (int axis = 0; axis < 3; axis++)
-                    {
-                        int k = 3 * c + axis;
-                        z[k] = r[k] / diagonal[c];
-                        p[k] = z[k];
-                        rz[axis] += r[k] * z[k];
-                    }
-                var active = new bool[3];
-                for (int axis = 0; axis < 3; axis++) active[axis] = rz[axis] > 1e-30;
-                for (int iteration = 0; iteration < CoarseIterations && (active[0] || active[1] || active[2]); iteration++)
-                {
-                    Multiply(p, q);
-                    var pq = new double[3];
-                    for (int k = 0; k < 3 * count; k++) pq[k % 3] += p[k] * q[k];
-                    var alpha = new double[3];
-                    for (int axis = 0; axis < 3; axis++)
-                    {
-                        if (active[axis] && pq[axis] <= 0) active[axis] = false;
-                        alpha[axis] = active[axis] ? rz[axis] / pq[axis] : 0;
-                    }
-                    var next3 = new double[3];
-                    for (int c = 0; c < count; c++)
-                        for (int axis = 0; axis < 3; axis++)
-                        {
-                            int k = 3 * c + axis;
-                            e3[k] += alpha[axis] * p[k];
-                            r[k] -= alpha[axis] * q[k];
-                            z[k] = r[k] / diagonal[c];
-                            next3[axis] += r[k] * z[k];
-                        }
-                    for (int axis = 0; axis < 3; axis++)
-                    {
-                        if (!active[axis]) continue;
-                        double beta = next3[axis] / rz[axis];
-                        rz[axis] = next3[axis];
-                        if (rz[axis] <= 1e-30) { active[axis] = false; continue; }
-                        for (int c = 0; c < count; c++) p[3 * c + axis] = z[3 * c + axis] + beta * p[3 * c + axis];
-                    }
-                }
+                var e = new double[3 * count];
+                var scratch = new double[9 * count];
+                fixed (double* pe = e, pr = rc, pscratch = scratch, pdiagonal = diagonal, pedges = edges)
+                fixed (int* pstart = start, pnext = next)
+                    ReFitRegistrationLoops.SolveCoarse(count, pstart, pnext, pedges, pdiagonal, stiffness, CoarseIterations,
+                        pe, pr, pscratch, pscratch + 3 * count, pscratch + 6 * count);
                 for (int i = 0; i < n; i++)
                 {
                     int k = 3 * of[i];
-                    x[3 * i] += e3[k]; x[3 * i + 1] += e3[k + 1]; x[3 * i + 2] += e3[k + 2];
+                    x[3 * i] += e[k]; x[3 * i + 1] += e[k + 1]; x[3 * i + 2] += e[k + 2];
                 }
             }
         }

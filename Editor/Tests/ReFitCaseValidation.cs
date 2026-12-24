@@ -291,6 +291,8 @@ namespace Orbiters.ReFit.Editor.Tests
             public float edgeMax;
             /// <summary>Samples more than 3 mm inside the body's own skin, whatever tuft, feather or horn lies over them there.</summary>
             public int inSkin3mm;
+            /// <summary>The area (cm2) of fabric standing more than 10 mm farther off the body than authored, where that was within 40 mm.</summary>
+            public float looseCm2;
             /// <summary>At rest: vertices moved more than 5 mm unlike the clothing around them (see <see cref="Spikes"/>), and the worst.</summary>
             public int spikes;
             public float spikeMm;
@@ -1161,6 +1163,8 @@ namespace Orbiters.ReFit.Editor.Tests
                 var x = s < p.Length ? p[s] : (p[tris[t]] + p[tris[t + 1]] + p[tris[t + 2]]) / 3f;
                 var y = s < p.Length ? q[s] : (q[tris[t]] + q[tris[t + 1]] + q[tris[t + 2]]) / 3f;
                 var ha = ia.ClosestPoint(x, .1f); var hb = ib.ClosestPoint(y, .1f);
+                if (t >= 0 && ha.Found && ha.Distance < .04f && (hb.Found ? hb.Distance : .1f) > ha.Distance + .01f)
+                    metrics.looseCm2 += Vector3.Cross(p[tris[t + 1]] - p[tris[t]], p[tris[t + 2]] - p[tris[t]]).magnitude * 5000f;
                 if (!ha.Found || !hb.Found) continue;
                 if (Vector3.Dot(x - ha.Position, a.FaceNormal(ha.TriangleOrNone)) < 0) continue;
                 metrics.samples++;
@@ -1198,7 +1202,7 @@ namespace Orbiters.ReFit.Editor.Tests
             }
             ratios.Sort();
             metrics.edgeMax = ratios.Count > 0 ? ratios.Last() : 1;
-            text = $"samples={metrics.samples}, inside>1mm={metrics.inside1mm}, inside>3mm={metrics.inside3mm}, inSkin>3mm={metrics.inSkin3mm}, worst={metrics.worstMm:F1}mm, " +
+            text = $"samples={metrics.samples}, inside>1mm={metrics.inside1mm}, inside>3mm={metrics.inside3mm}, inSkin>3mm={metrics.inSkin3mm}, loose={metrics.looseCm2:F0}cm2, worst={metrics.worstMm:F1}mm, " +
                    $"windingConfirmedOfTop24={confirmed}, deepest=[{string.Join(" ", where)}]; " +
                    (ratios.Count > 0 ? $"edgeP05={ratios[(int)(ratios.Count * .05)]:F3}, edgeP95={ratios[(int)(ratios.Count * .95)]:F3}, " : "") +
                    $"max={metrics.edgeMax:F3}, trianglesOutside0.5-2x={metrics.stretched}, reversed={metrics.reversed} [{string.Join(" ", reversedAt.Select(r => r.ToString("F3")))}]";

@@ -385,62 +385,9 @@ namespace Orbiters.ReFit
         /// </summary>
         private void Samples(Vector3[] points, BodyPoints body, MeshBvh bodyIndex, out int[][] samples, out float[][] weights)
         {
-            var sampleList = new int[groupCount][];
-            var weightList = new float[groupCount][];
-            Parallel.For(0, groupCount, g =>
-            {
-                var p = points[g];
-                var nearest = bodyIndex.ClosestPoint(p, MaxReach);
-                float distance = nearest.Found ? nearest.Distance : MaxReach;
-                float spread = Mathf.Max(MinSpread, distance * SpreadPerDistance);
-                float reach = Mathf.Min(MaxReach, distance + spread * 2.5f);
-                var region = regions != null ? regions[g] : BodyRegion.Unknown;
-                int regionMask = SurfaceBindingSolver.RegionMask(region);
-                var found = new List<(int index, float weight)>();
-                var under = new List<(int index, float weight)>();
-                // Only the MaxSamples nearest count: farther skin is looked at while there are fewer.
-                for (float within = Mathf.Min(reach, distance + FirstShell); ; within = Mathf.Min(reach, within + (within - distance)))
-                {
-                    found.Clear(); under.Clear();
-                    Gather(within);
-                    if (within >= reach || under.Count >= MaxSamples) break;
-                }
-                void Gather(float within) => body.Near(p, within, k =>
-                {
-                    var offset = p - body.position[k];
-                    float d = offset.magnitude;
-                    if (d > within) return;
-                    if (Vector3.Dot(body.normal[k], offset) < -.25f * d) return;
-                    int mask = body.mask[k];
-                    if (regionMask != 0 && mask != 0 && (mask & regionMask) == 0) return;
-                    float x = (d - distance) / spread;
-                    found.Add((k, Mathf.Exp(-x * x)));
-                    if (body.under[k]) under.Add(found[found.Count - 1]);
-                });
-                // Skin the fabric covers moves it; fluff through it or skin past a hem only where none is under it.
-                if (under.Count > 0) found = under;
-                if (found.Count == 0 && nearest.Found)
-                {
-                    // Nothing turned its way: the nearest body point.
-                    int corner = body.NearestCorner(nearest.TriangleOrNone, nearest.Bary);
-                    if (corner >= 0) found.Add((corner, 1f));
-                }
-                if (found.Count >= MaxSamples)
-                {
-                    // Heaviest first, equal weights by point: the points kept do not depend on the sort's internals.
-                    found.Sort((a, b) => a.weight != b.weight ? b.weight.CompareTo(a.weight) : a.index.CompareTo(b.index));
-                    found.RemoveRange(MaxSamples, found.Count - MaxSamples);
-                }
-                float total = 0f;
-                foreach (var f in found) total += f.weight;
-                var s = new int[found.Count];
-                var w = new float[found.Count];
-                for (int i = 0; i < found.Count; i++) { s[i] = found[i].index; w[i] = total > 0f ? found[i].weight / total : 0f; }
-                sampleList[g] = s;
-                weightList[g] = w;
-            });
-            samples = sampleList;
-            weights = weightList;
+            samples = new int[groupCount][];
+            weights = new float[groupCount][];
+            SkinGrid.Gather(body, points, bodyIndex, regions, samples, weights);
         }
 
         // Pieces of the clothing (connected groups) small enough to move as one.
@@ -463,14 +410,14 @@ namespace Orbiters.ReFit
         /// <summary>Welded skin points of a body with their normal, regions and motion, in a grid for radius queries.</summary>
         private sealed class BodyPoints
         {
-            private const float Cell = .02f;
+            public const float Cell = .02f;
             public Vector3[] position, normal, motion;
             public int[] mask;
             /// <summary>The point is under the fabric.</summary>
             public bool[] under;
             // Per body vertex, its point (welded); -1 for hidden skin.
             private int[] pointOf;
-            private Dictionary<Vector3Int, List<int>> grid;
+            public readonly List<int> visiblePoints = new List<int>();
             private MeshSnapshot body;
 
             public static BodyPoints FromSource(MeshSnapshot source, int[] triangleMasks, ReFitBodyRegistration registration, bool[] covered)
@@ -503,7 +450,7 @@ namespace Orbiters.ReFit
                         if (triangleMasks != null) vertexMask[v] |= triangleMasks[t];
                     }
                 }
-                var points = new BodyPoints { body = body, pointOf = new int[vertexCount], grid = new Dictionary<Vector3Int, List<int>>() };
+                var points = new BodyPoints { body = body, pointOf = new int[vertexCount] };
                 var positions = new List<Vector3>();
                 var normals = new List<Vector3>();
                 var masks = new List<int>();
@@ -534,9 +481,7 @@ namespace Orbiters.ReFit
                     unders.Add(isUnder);
                     if (weld) byPosition[p] = k;
                     points.pointOf[v] = k;
-                    var cell = Vector3Int.FloorToInt(p / Cell);
-                    if (!points.grid.TryGetValue(cell, out var list)) points.grid[cell] = list = new List<int>();
-                    list.Add(k);
+                    points.visiblePoints.Add(k);
                 }
                 if (!weld) while (positions.Count < vertexCount) { positions.Add(Vector3.zero); normals.Add(Vector3.zero); masks.Add(0); unders.Add(false); }
                 points.under = unders.ToArray();
@@ -544,17 +489,6 @@ namespace Orbiters.ReFit
                 points.normal = normals.ToArray();
                 points.mask = masks.ToArray();
                 return points;
-            }
-
-            public void Near(Vector3 p, float radius, Action<int> visit)
-            {
-                var min = Vector3Int.FloorToInt((p - Vector3.one * radius) / Cell);
-                var max = Vector3Int.FloorToInt((p + Vector3.one * radius) / Cell);
-                for (int x = min.x; x <= max.x; x++)
-                    for (int y = min.y; y <= max.y; y++)
-                        for (int z = min.z; z <= max.z; z++)
-                            if (grid.TryGetValue(new Vector3Int(x, y, z), out var list))
-                                foreach (int k in list) visit(k);
             }
 
             public int NearestCorner(int triangle, Vector3 bary)

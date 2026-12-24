@@ -1,5 +1,15 @@
 # ReFit
 
+## Unreleased
+
+- **One fit, an elastic one.** Clothing is fitted as one elastic surface held over the skin it covered, from coarse to fine:
+  far fewer creases, spikes and stretched panels, less bare skin, and most pieces are fitted faster. Tufts, feathers and
+  horns lie wholly over the fabric or wholly under it, as the clothing was made.
+- **The settings of the passes it replaces are gone**: Fit (Loose, Balanced, Snug) and its tightness, Clearance, Fix clipping,
+  Offset mode, Garment type and the refit's own smoothing. Clothing keeps the room it had as it was made. For callers:
+  `ReFitSettingsPresets`, `ReFitClothingDetection`, `ReFitDeclip` and those fields of `ReFitSettings` no longer exist;
+  `RefitJob.Tightness` and `RefitJob.FixClipping` of Orbiters Toolkit have no effect.
+
 ## 0.8.3 — 2026-12-14
 
 - A fit is no longer thrown away when the editor or another tool touches the avatar while ReFit works (bounds,
@@ -398,7 +408,6 @@ again for it):
   knows it, or another avatar (picked by itself when you fit a piece from the avatar wearing it to another one).
 - **Body shapes**: the shapes the clothing should follow. The ones the avatar keeps switched on under the clothing are
   picked for you, a custom base's own shapes are suggested, and **More** opens the search picker with your recent shapes.
-- **Fit**: Loose, Balanced or Snug. Clothing (underwear and swimwear included) starts Snug, accessories Loose.
 - **Placed by hand**: for clothing made for another avatar and placed over this one by hand. ReFit then also removes the
   clipping it already has (with or without body shapes) and, with **Whole outfit**, refits the rest of its outfit with it,
   innermost part first, so jacket, shirt and trousers stay layered. It shows when ReFit has a body to fit the piece from:
@@ -470,18 +479,13 @@ Advanced **Preserve closed tubes** is enabled by default, including requests cre
 closed, approximately planar tubular rings from their welded topology and geometry, regardless of their names
 or the relative sizes of disconnected components. Open sleeves and the Hoodie continue to use cloth fitting.
 
-On detected rings, inward-facing tube normals no longer force projections onto a distant body surface. ReFit
-fits a smooth periodic centerline and transports the original cross-sectional offsets, rather than pushing
-individual tube faces independently. Body-shape clearance acts on this shared centerline. This keeps thin rings
-from turning into spikes or flat ribbons. Primary and transferred-shape smoothing settings remain independent.
+Detected rings keep their round cross-section: each part of a ring follows the fabric and the skin under it as a whole,
+rather than its tube faces independently, which turned thin rings into spikes or flat ribbons.
 
 This is not a general rigid-accessory or collision solver. Strongly nonplanar loops and arbitrary props use the
 existing surface workflow. Pre-existing intersections between rings or with the body are not automatically
-repaired. A `tube-contact-unresolved` warning means sampled contacts remain more than 1 mm short and require
-inspection. Debug projection labels identify the tube binding policy; the logged contact residual is not a
-full collision test. API callers can set `settings.preserveClosedTubes = false` for a control comparison.
-Severe tube strain (over 8x edge stretch), collapsed faces or folds relative to the transported local frame
-produce `tube-geometry-invalid`; unsuccessful results are not applied or saved by the service.
+repaired. Debug projection labels identify the tube binding policy. API callers can set `settings.preserveClosedTubes = false`
+for a control comparison.
 
 Regenerate existing ReFit results to use the new geometry. Saved meshes and MCB version snapshots are not
 rewritten automatically. See [validation records](Documentation~/VALIDATION.md) for test coverage and limits.
@@ -530,9 +534,6 @@ invocation. Keep Unity input objects alive: the service rejects results if their
 during background computation. Cancellation is cooperative at geometry phase boundaries, not instantaneous.
 Completion/progress callbacks run on the main thread. No Unity object operations belong on caller worker threads.
 
-`ReFitSettingsPresets.ApplyTightness(settings, value)` exposes the wizard's clearance policy (`0` loose, `1` tight).
-Primary and transferred-shape smoothing are separate. Advanced **Garment type** (`Auto`, `UpperBody`, `Other`)
-controls upper-body hem behavior; automatic inference no longer depends on the avatar's ancestor names.
 ReFit's preflight does not silently repair the live armature. The explicit
 `ReFitAssetPipeline.RepairSceneAssetArmature(request, report)` operation remains available to callers that own
 that repair and its undo workflow.
@@ -543,7 +544,7 @@ meshes from the default base body (model A) to the applied custom version body (
 blendshapes; My Avatar offers the same for each accessory on a custom base. Toolkit records each refit on its renderer
 (restored on reset, kept per custom base version by MCB) and, at build, makes every animation of a body blendshape
 also drive the shapes transferred from it. Wizard results are recorded the same way (**Settings** › **Link transferred
-blendshapes to the body**, on by default). Their fit tightness (`RefitPreferences`) is shared by MCB and My Avatar.
+blendshapes to the body**, on by default).
 
 The engine itself (`Orbiters.ReFit.ReFitEngine`, runtime assembly, no UnityEditor dependency) can be used directly
 when you want the computed mesh without asset saving or scene application.
@@ -602,8 +603,7 @@ debug snapshots, editor load and asset saving are separate costs from engine-onl
 
 See `Documentation~/DESIGN.md` for the algorithm: authored-pose staging and scene-pose baking, scale matching,
 once-computed BVH surface bindings with normal / body-region filtering, between two bodies a non-rigid registration of
-one body onto the other and a cloth-like drape of the clothing over the target (normal projection where the bodies
-differ too much), barycentric delta transfer, Laplacian smoothing with distance falloff, inverse-skinning of the deltas
+one body onto the other and one elastic solve of the clothing over the target, inverse-skinning of the deltas
 into blendshape space, and skin weights that follow the change of skinning between the bodies.
 
 ## Requirements

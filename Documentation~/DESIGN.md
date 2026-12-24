@@ -67,21 +67,23 @@ in `MCBIntegrationService`, not repeated in commission UI code.
    (95 %), on the Hypernova within 15 mm (its larger fluff has no source counterpart).
    Registered points are trusted by how near they lie to the target skin (`ReFitClothFit` below), also between bodies far
    from each other (hips twice the base's). Two copies of one body are not laid onto each other: every point is its own, and
-   clothing on them takes the cloth fit only to cover the body or over the shapes it shows (its tightness settings, else).
+   clothing on them is fitted anew only to cover the body or over the shapes it shows.
    Bodies laid onto each other are kept (three in memory, twelve in the project's `Library/ReFit`, keyed by every input and
    the algorithm's revision): refitting several pieces between the same bodies, or again in a later session, lays them once.
 
 ## Deformation and Skinning
 
-With the registration, `ReFitClothFit` (`clothFit`) fits mesh refits as one elastic surface, in place of the displacement,
-clearance, coverage and drape passes below (those remain for clothing given shapes alone, and with `clothFit` or
-`registerBodies` off):
+`ReFitClothFit` fits the clothing as one elastic surface. There is no other way: a refit between two bodies always lays them
+onto each other, clothing already on its body is left where it lies (`ReFitClothFit.Rest`) unless it is to cover that
+body or the shapes it shows, and shapes are draped by the same fit in either case.
 
 - **Motion.** Each welded group takes the registered motion of the source skin around it: skin turned towards it, of a
   compatible region, within its distance to the skin plus 2.5 spreads (a spread is 1.5 cm or 0.3 of that distance,
   whichever is larger; 15 cm at most), weighted down from the nearest; skin the authored fabric covers drives it, other
   skin only where none is under it. Pieces smaller than 3 cm (a chain's links, a button) move rigidly: the turn and
   move closest to their groups' motions (`RigidFit`, Horn's unit quaternions), the turn at most 30 degrees.
+- **From coarse to fine.** Eight rounds find where the clothing as a whole goes, its bending spread over 8 cm; the rounds after
+  let it follow the body, over 3 cm (1.4 cm where the fabric itself is finer).
 - **The elastic clothing** (`ReFitElasticCloth`). The fit is the displacement of least energy: bending (squared cotangent
   Laplacian of the displacement, over about 3 cm) and stretching, each group's wish for its motion, ties, contacts. Only
   the displacement is smoothed, so authored wrinkles stay, and a contact lifts the fabric around it without a crease or a
@@ -98,6 +100,10 @@ clearance, coverage and drape passes below (those remain for clothing given shap
   source lacks. A part of the target's body at least 5 cm thick that the source lacks (a larger chest), or whose
   counterpart was only met along its normal (hips twice the source's), is: the fabric is first moved out of it along the
   fabric's own way out, up to 30 cm, and may slide by half of that more.
+- **Parts of the body lie on one side of the fabric.** A separate part of the body's skin (a tuft, a feather card, a horn) lies
+  wholly over the fabric or wholly under it, as the clothing was made over the source's (`PieceSkin`, `FollowSkin`): cut in
+  two by it, tips came through on their own. Where it lies over, the fabric passes in the room there is above the body's own
+  skin. The clothing's small details (a button, a drawstring) do not decide it.
 - **Contacts.** Points of the fabric (groups and triangle centres) are held over the covered skin (clothing made for the body:
   over all its matched skin, as thin links and hems cover none of what they rest on), and covered skin under
   the fabric that covered it, by the room they had as made over any skin in the open (0.6 to 3 mm; less, or negative, where
@@ -127,14 +133,10 @@ source is the target, without the shapes), the shape is fitted at zero as before
 The target is captured both ways (as shown, and without the shown shapes, its own enclosed skin left out).
 - The source is laid onto the target without the shown shapes, the bodies alike, then carried by them: each registered
   point moves as the skin nearest to it (`ReFitBodyRegistration.Carried`). Laid straight onto the Ultinova's muscles, it
-  reached too little of them, and the Classy pants gave way to the projection passes (44 s instead of 12).
+  reached too little of them, and the Classy pants could not be fitted by it.
 - Each shown shape's clothing frame is the drape taking it away: the body moved by minus the share of the frame it shows,
   the fabric draped from the fit over that body, and the clothing's motion divided by minus the share. Shapes the target
   does not show are draped adding them, from that fit.
-- The passes without the cloth fit (bodies that cannot be laid onto each other) fit at zero, as before, and add the shapes:
-  their clearance and coverage only push fabric out, so a shape taken away left the clothing as far out as it had pushed it
-  (the FBX fixture's sculpt: 28 mm from its authored result, 10 allowed; the ThiccWiker onesie: 1607 samples in the body
-  instead of 1261).
 - The refit shape gives back what those frames show (`GiveBackShown`): the refit with the shapes at the body's weights is
   the fit, and the refit alone is the clothing draped back without them. The drape taking a shape away only pushes, so
   fabric the shape pushed out stays out where the skin allows: without its muscles the clothing stands a little looser
@@ -188,15 +190,6 @@ Orbiters Toolkit's `RefitJob.MadeForAnotherBody`, for clothing resized onto the 
 base), and the share is not asked: the FashionSuit's trousers, made for the Vulper, lay under the Masculine Canine only
 at the calves (4 %), the Rexouium FishingOutfit under the Ultirex's original, which it was made for, as much (4.4 %).
 
-Mesh refit without the registration starts from the bound target-minus-source surface displacement. Blendshape transfer evaluates the
-target body's frame displacement at the target binding. Primary and transferred fields have independent
-smoothing controls. Clearance correction, surface guards, bounded hem response and detached-island coherence
-refine the fields. Shared `ReFitSettingsPresets.ApplyTightness` drives the wizard's clearance policy.
-The surface guard samples triangle centers and edges, so it must not treat the clothing's own authoring as clipping:
-each sample's depth on the body the clothing was made for is measured once, and the guard restores that depth (coarse
-edges sag into curved bodies as authored). It lifts a sample only through corners holding at least half of it, since
-lifting it through a lone movable corner pulls that corner into a spike.
-`garmentKind` permits an explicit override instead of depending on ancestor names.
 Keeping the clothing's armature, the different-base coverage spreads both thighs by 20 degrees on the staged copies
 (the clothing's own thigh bones with them) so fabric can be pushed between thighs that touch, and returns the fit through
 the clothing's skinning. It does so only when the target's thighs meet (16 points of one thigh's skin within 1 cm of the
@@ -204,62 +197,18 @@ other's, facing it; one mesh point gathering both halves of the crotch does not 
 down the thighs stays where the spread thighs were, and they come back through it.
 With the different-base coverage, skin enclosed in another part of the target (`MeshSnapshot.HideEnclosedSkin`: out of
 it, the first surface met faces the same way, and from halfway out every way along the skin leaves through a surface
-too, so a single-sided fluff card encloses nothing) is left out of every target query, and `ReFitDrape` follows the
-body's coverage repair of the primary and each transferred field; the inner layers' repair and the covers come after it.
-It keeps covered only target skin whose counterpart on the source lay under the authored clothing (fold walls and skin
-without a counterpart take the decision of the skin around them); of clothing made for another body, also skin of an arm
-or a leg through fabric lying over that limb of the source, farther than 3 cm along the fabric from a hem (a cuff sunk
-into a larger arm reads as a tight cuff, pushed out it flares; on the torso, skin through a panel is as often a hip
-below a hem or a neck in a collar, and covering it pulled a shirt's hem over the crotch), and that fabric is not kept
-under the skin as made. It relaxes fabric crossing itself where it did not as authored (a shape frame only the crossings
-it adds, never into the skin), lets fabric span the folds of the body (a shape frame only over folds of its skin), then
-pushes the fabric out over covered skin still showing through, spreading the push over the fabric and capping it at what
-the skin around needed. Only skin the fabric is nearer than the other side of that part of the body pushes it: going on
-into the body twice as far as the fabric lies, the way must not leave it through skin turned the other way, the skin
-enclosed in another part included (under a custom base's muscles and mane). Past the middle of a part, fabric goes out
-the short way, from the skin across: a vest's strap sunk into a muscled shoulder goes out over its top, where the
-armpit's skin pushed it down the arm. Closed rings follow the fabric under each part of them; small closed details ride
-with it whole. Of clothing made for another body, the separate pieces up to an eighth of the garment (a belt, its loops
-and buckle, a pocket) follow what untangling and bridging did to the fabric under each part of them, then are draped
-like the rest: left where they were, the FashionSuit's belt and buckle sank under the waistband relaxed out over the
-Ultipaw's hips. The coverage repair before the drape carries them the same way, and its closed rings part by part
-(`ReFitDrape.CarryDetails` for both): carried whole by the largest correction, a belt slid forward and sank at the back.
-Other clothing keeps its pieces to their own corrections: the onesie, a tangle of its own (4882 crossings), carried its
-zipper up to 45 mm with the collar beside it (1070 samples in the body at rest, 946). The fabric's BVH is refitted
-between rebuilds, and the drape reports progress and stops on cancellation. A fit made with the coverage records it, and
-shapes added to it later are covered and draped the same way, the fit standing for where the clothing was made. Of
+too, so a single-sided fluff card encloses nothing) is left out of every target query.
+
+**Garments worn under it** (`ReFitSurfaceCoverage`). The fit knows the body; a jacket must also lie over the shirt already
+fitted. Fabric of the garment that lay over the inner one as made is moved out of it where it came under, by the least room,
+the correction regularized over the fabric; closed rings (`ReFitTubeField`, which only finds them) and, of clothing made
+for another body, the separate pieces up to an eighth of the garment (a belt, its loops and buckle) follow the fabric under
+each part of them. A fit made with the coverage records it, and shapes added to it later are draped the same way. Of
 clothing made for another body, fabric of one leg or arm (the limb of the source it lay over as made, away from its
 hems) is never pushed out over the other limb's skin: the muscled Ultinova's thighs meet and squeeze the inner panel of
 one leg of the FishingOutfit shorts into the other thigh, and pushed out over that thigh it wrapped around it. There the
 shoulders (clavicles) belong to the torso and the arms start at the upper arms, where a sleeve does: fabric over a
 shoulder is a strap or a sleeve's cap.
-
-**Fix clipping** (`declipAfterFit`, off by default; `ReFitDeclip`). After either fit, once the garments worn under it are
-covered and before the deltas become mesh-local, fabric lacking at least half a millimetre of its room (`declipRoomMm`,
-1 mm: inside the target's body or nearer it than that) moves out along the body's signed distance field
-(`ReFitBodyField`, unsealed) by all it lacks, at most 3 cm. Welded groups and the centres of the fabric's triangles both
-count: a centre lacking room moves its three corners, so a face the skin comes through between its vertices is lifted
-whole and a sunk vertex takes its faces along. The field covers only the fabric lacking room: points lacking it by the
-nearest skin, gathered into clusters (6 cm buckets that touch), each split along its longest side until its grid is at
-most 2 million cells of 2.5 mm, with 2 cm around (one field over a whole catsuit grew its cells to 4 mm, whose trilinear
-distances are millimetres off; splitting down to 300 000 cells cut fields through the ThiccWiker's thick, layered body
-and read its inside wrong). A way out turned against the nearest skin's normal is not taken, and a push leaving a point
-deeper by the nearest skin is dropped. The correction is then smoothed over the welded groups three times, each group
-halfway to its neighbours' mean but never less than its own need along its way out, and fabric with its room never
-moving; the field is read again after each pass, pushing on what still lacks room, and the pass stops when nothing does.
-Pieces smaller than 3 cm move as one, by the push of their point lacking most and on until none lacks room. Last, the
-quality guard keeps the fabric from coming out worse than the fit left it, as the case harness measures it: wherever a
-push makes a vertex move 4.5 mm unlike its neighbours (the harness counts a spike from 5 mm; a spike the fit already made
-may stay), turns a triangle over against the authored clothing, or takes an edge outside half to twice its authored
-length, the pushes around it are halved, six times, then dropped until none is left: no push at all is the fit as it was.
-Clothing made for the body it is fitted from keeps the gap it had over that body where it is less than the room (negative:
-a strap pressing in), its triangle centres too (measured on that body, so a coarse face sagged into it as made keeps the
-sag); clothing made for another body gets the room everywhere. Only the rest mesh takes the fix: the shapes, their
-coverage, the saved binding and the refit's metadata keep the fit as it was, so a shape moves the clothing as without the
-fix, from a rest that only moved out (draped from the fixed fit, the latex corset clipped more under its shapes, 219 ->
-293). The push-out brush uses the same push and sharing (`ReFitDeclip.Need`, `Share`), with its falloff. The idea (push
-outwards, Laplacian smoothing, optional body SDF) follows the MIT VRCloth-Declipper (dev.omelette_ak.vrcloth-declipper);
-none of its code is used.
 
 World-space deformation becomes mesh-local pre-skin deltas. Keeping the original rig requires inverse skin
 conversion; replacing it uses planned bindposes and a target-space basis. This is not an exact surface-fitting
@@ -308,7 +257,7 @@ The ReFit window's result page checks each refitted piece in motion, offers a bo
   fabric in another pose is tried at half its length in the next round. Kept, it is recorded with the refit
   (`OrbitersRefit.bodyShrinkVertices`, mesh-space offsets) and Orbiters Toolkit's build adds it to the body as a
   blendshape that every animation showing or hiding the clothing sets too (`RefitShrinkBuild`). A new fit drops it.
-- **Push out** (`ReFitClipFixTool`, on `ReFitDeclip`'s push and sharing). A Scene view brush: fabric under it lying inside the body or closer than the room
+- **Push out** (`ReFitClipFixTool`). A Scene view brush: fabric under it lying inside the body or closer than the room
   asked moves out along the body's distance field, most at the brush's centre, shared with its neighbours so no spike is
   made, into the piece's rest shape through each vertex's skinning, with Undo. The field (`ReFitBodyField`) is a signed
   distance grid over the piece (4 million cells at most) whose inside and outside come from a flood of the air from the
@@ -360,26 +309,19 @@ integrity checking.
 
 ## Performance Policy
 
-- Reuse source and target BVHs per operation. Build a shaped-body BVH once per clearance pass, reusing it
-  for repeated guards and final measurement. A snapshot keeps its hierarchy (`MeshSnapshot.Index`, rebuilt only when its
+- Reuse source and target BVHs per operation. A snapshot keeps its hierarchy (`MeshSnapshot.Index`, rebuilt only when its
   vertex array or hidden triangles change), so every stage reading a body reads the same one.
 - Treat shape frames as sparse. A frame moving no body vertex (nor a vertex of a garment worn under it) within the reach of
-  any stage of the clothing's bounds (35 cm at least: bindings, the clearance guard, the drape, the cloth fit's motion
-  samples) leaves the clothing as fitted, with no delta at all: a viseme on trousers costs nothing. Before, such a frame
-  ran every pass, and the clearance, coverage and drape passes could add, once per shape, a correction of what the fit had
-  left. A body moved by a frame takes its hierarchies from the rest body's, refitted along the triangles the frame moves
+  any stage of the clothing's bounds (65 cm at least: bindings, the fit's motion samples and its way out of a grown part) leaves the clothing as fitted, with no delta at all: a viseme on trousers costs nothing. Before, such a frame
+  ran every pass. A body moved by a frame takes its hierarchies from the rest body's, refitted along the triangles the frame moves
   (`MeshSnapshot.MovedFrom`, `SurfaceBvh.Clone`, `RefitTriangles`), as does the cloth fit's covered skin.
 - Keep what is derived from a body across refits (`ReFitBodyCache`): each run stages and captures its bodies anew, and
   a captured body with the same positions, normals and triangles as one an earlier run read (the outfit's other pieces, a
   refit run again) takes that run's enclosed skin, hierarchies and main surface. Three bodies are kept, six while a batch
   runs (`ReFitService.BeginBatch`, `ExecuteBatchCoroutine`; Orbiters Toolkit's runner holds one around an outfit).
-- Compute final penetration diagnostics after all corrections, not repeatedly when intermediate results
-  are overwritten without influencing geometry, and only when asked (`captureProjectionDebug`): the clearance pass's
-  final measure is a second full sampling of the surface whose only output is a number in a log line.
-- Query in parallel, sum in order: the surface guard samples fixed ranges of triangles on all cores, then adds what they
-  ask range after range in triangle order, bit for bit what one thread did. The binder and the guard ask one traversal for
-  the filtered query and every fallback (`SurfaceBvh.ClosestPoints`: the nearest triangle of each acceptance class),
-  instead of up to four traversals with a delegate filter each.
+- Query in parallel, sum in order: bit for bit what one thread did. The binder asks one traversal for the filtered query and
+  every fallback (`SurfaceBvh.ClosestPoints`: the nearest triangle of each acceptance class), instead of up to four
+  traversals with a delegate filter each.
 - Sort BVH subranges in place and use a bounded query-local stack, avoiding per-query allocations and
   shared mutable query state.
 - Share bindings, captured body data and staging across a multi-shape request. Keep verified arithmetic and
@@ -399,10 +341,9 @@ integrity checking.
   the triangles that may be found when few are left (`SurfaceBvh.Build(snapshot, include)`), not the whole surface with
   a filter rejecting the rest.
 - Skip work whose result cannot change: the coverage regularization re-tests a limit only when one of its groups moved
-  since it was last met (same order, same arithmetic, identical output); the drape tests whether a skin vertex is a fold
-  wall once; inpainting skips parts with no known change.
-- Record where the time goes inside the slow phases (`registration-timing`, `deformation-timing`, the cloth drape's
-  passes, the coverage's build, passes and regularization) and measure before optimizing.
+  since it was last met (same order, same arithmetic, identical output); inpainting skips parts with no known change.
+- Record where the time goes inside the slow phases (`registration-timing`, `deformation-timing`, the fit's set-up
+  and rounds, the coverage's build, passes and regularization) and measure before optimizing.
 - Distance ties (a point equally close to two triangles, a ray through a shared edge) break by the lower triangle index,
   and bounds are widened by a rounding slack so no node holding a possible answer is pruned: a query's answer depends
   on the triangles only, never on how the hierarchy was built, refitted, traversed or seeded (`SurfaceBvh`'s remarks).
@@ -419,8 +360,7 @@ statistics and triangle-quality bounds. Neither test implies universal submillim
 
 Inspect full debug hierarchies, target versus extra provenance, parent distances, leaf directions and per-bone
 influence totals/counts/bounds. Offscreen previews are necessary additional evidence, not replacements for
-measurements. Defaults and tightly fitted wizard presets can produce different coverage; record actual settings
-when diagnosing clipping. Private mesh/photo artifacts stay under `Temp`.
+measurements. Private mesh/photo artifacts stay under `Temp`.
 
 The default suite excludes the selection-changing VRCFury build and active-scene Hoodie checks; both have
 explicit separate entry points. Main-source standalone compilation excludes Orbiters/project references;

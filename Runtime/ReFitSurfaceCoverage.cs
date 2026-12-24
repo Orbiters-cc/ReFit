@@ -268,7 +268,8 @@ namespace Orbiters.ReFit
             {
                 if (a == b) return;
                 residual = Mathf.Max(residual, missing);
-                float clearance = room - missing;
+                // Inside the garment before (as made, or as the fit left it for a shape) is not what this left there.
+                float clearance = Mathf.Max(room, 0f) - missing;
                 if (!RisksClipping(missing, clearance)) return;
                 if (clearance < -ClipTolerance)
                 {

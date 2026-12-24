@@ -425,13 +425,14 @@ namespace Orbiters.ReFit
             for (int i = 0; i < vertexCount; i++)
                 bakedVertices[i] = SkinPoint(sourceVertices[i], weights[i], meshLocalToRendererLocal);
             bakedMesh.vertices = bakedVertices;
+            var turns = SurfaceTurns(sourceMesh, sourceVertices, bakedVertices, weights, normalLocalToRendererLocal);
 
             var sourceNormals = sourceMesh.normals;
             if (sourceNormals != null && sourceNormals.Length == vertexCount)
             {
                 var bakedNormals = new Vector3[vertexCount];
                 for (int i = 0; i < vertexCount; i++)
-                    bakedNormals[i] = SkinDirection(sourceNormals[i], weights[i], normalLocalToRendererLocal, true);
+                    bakedNormals[i] = turns[i] * SkinDirection(sourceNormals[i], weights[i], normalLocalToRendererLocal, true);
                 bakedMesh.normals = bakedNormals;
             }
             else
@@ -446,7 +447,7 @@ namespace Orbiters.ReFit
                 for (int i = 0; i < vertexCount; i++)
                 {
                     var tangent = new Vector3(sourceTangents[i].x, sourceTangents[i].y, sourceTangents[i].z);
-                    tangent = SkinDirection(tangent, weights[i], meshLocalToRendererLocal, true);
+                    tangent = turns[i] * SkinDirection(tangent, weights[i], meshLocalToRendererLocal, true);
                     bakedTangents[i] = new Vector4(tangent.x, tangent.y, tangent.z, sourceTangents[i].w);
                 }
                 bakedMesh.tangents = bakedTangents;
@@ -468,6 +469,21 @@ namespace Orbiters.ReFit
             report?.Info("asset-scene-pose-default",
                 $"Baked the current scene pose of '{renderer.name}' into a temporary mesh rest pose.");
             return true;
+        }
+
+        // Bones brought to another body's joints move apart as well as turn, and the fabric between them slopes with that, which
+        // skinned normals know nothing of: what turns each one from where skinning puts it to where the surface went, or the
+        // fabric over a widened shoulder is lit as if it faced the way it did before.
+        private static Quaternion[] SurfaceTurns(Mesh mesh, Vector3[] before, Vector3[] after, BoneWeight[] weights, Matrix4x4[] normalMatrices)
+        {
+            var groups = new Dictionary<Vector3, int>(before.Length);
+            var groupOfVertex = new int[before.Length];
+            for (int i = 0; i < before.Length; i++)
+                if (!groups.TryGetValue(before[i], out groupOfVertex[i])) groups[before[i]] = groupOfVertex[i] = groups.Count;
+            var triangles = MeshSnapshot.GetAllTriangles(mesh);
+            var was = ReFitEngine.WeldedNormals(before, triangles, groupOfVertex, groups.Count);
+            var now = ReFitEngine.WeldedNormals(after, triangles, groupOfVertex, groups.Count);
+            return was.Select((normal, i) => Quaternion.FromToRotation(SkinDirection(normal, weights[i], normalMatrices, true), now[i])).ToArray();
         }
 
         private static void BakeBlendShapesIntoCurrentPose(

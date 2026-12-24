@@ -267,7 +267,7 @@ namespace Orbiters.ReFit
             for (int c = 0; c < 16; c++) m[c] *= f;
         }
 
-        private static int[] GetAllTriangles(Mesh mesh)
+        internal static int[] GetAllTriangles(Mesh mesh)
         {
             if (mesh.subMeshCount <= 1) return mesh.triangles;
             var all = new List<int>(mesh.triangles.Length);

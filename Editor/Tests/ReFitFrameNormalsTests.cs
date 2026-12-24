@@ -4,9 +4,52 @@ using UnityEngine;
 
 namespace Orbiters.ReFit.Editor.Tests
 {
-    /// <summary>A transfer's frames turn their normals from welded normals kept once: the same deltas as computed per frame.</summary>
+    /// <summary>Normals the refit writes: those of clothing posed on moved bones, and those of a transfer's frames.</summary>
     public sealed class ReFitFrameNormalsTests
     {
+        [Test]
+        public void NormalsFollowFabricBetweenBonesThatMovedApart()
+        {
+            var root = new GameObject("Bones moved apart") { hideFlags = HideFlags.HideAndDontSave };
+            Mesh mesh = null, posed = null;
+            try
+            {
+                var renderer = root.AddComponent<SkinnedMeshRenderer>();
+                Transform Bone(string name)
+                {
+                    var bone = new GameObject(name).transform;
+                    bone.SetParent(root.transform, false);
+                    return bone;
+                }
+                var still = Bone("Still");
+                var raised = Bone("Raised");
+                BoneWeight On(int bone) => new BoneWeight { boneIndex0 = bone, weight0 = 1f };
+                mesh = new Mesh
+                {
+                    vertices = new[] { Vector3.zero, Vector3.forward, Vector3.right, new Vector3(1f, 0f, 1f) },
+                    normals = new[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up },
+                    tangents = new[] { new Vector4(1f, 0f, 0f, 1f), new Vector4(1f, 0f, 0f, 1f), new Vector4(1f, 0f, 0f, 1f), new Vector4(1f, 0f, 0f, 1f) },
+                    triangles = new[] { 0, 1, 2, 2, 1, 3 },
+                    boneWeights = new[] { On(0), On(0), On(1), On(1) },
+                    bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity },
+                };
+                renderer.sharedMesh = mesh;
+                renderer.bones = new[] { still, raised };
+                raised.localPosition = Vector3.up;
+
+                Assert.That(PoseNormalizer.BakeCurrentSkinPoseAsDefault(renderer), Is.True);
+                posed = renderer.sharedMesh;
+                foreach (var normal in posed.normals) Assert.That(Vector3.Angle(normal, new Vector3(-1f, 1f, 0f)), Is.LessThan(.1f));
+                foreach (var tangent in posed.tangents) Assert.That(Vector3.Angle(tangent, new Vector3(1f, 1f, 0f)), Is.LessThan(.1f));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(posed);
+            }
+        }
+
         [Test]
         public void KeptWeldedNormalsGiveTheSameDeltas()
         {

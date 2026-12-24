@@ -2121,21 +2121,24 @@ namespace Orbiters.ReFit
             }
         }
 
-        private static Vector3[] WeldedNormals(Vector3[] verts, MeshSnapshot asset)
+        private static Vector3[] WeldedNormals(Vector3[] verts, MeshSnapshot asset) =>
+            WeldedNormals(verts, asset.triangles, asset.groupOfVertex, asset.GroupCount);
+
+        /// <summary>Per vertex the normal of the surface through its group (vertices at one place).</summary>
+        internal static Vector3[] WeldedNormals(Vector3[] verts, int[] tris, int[] groupOfVertex, int groupCount)
         {
             var normals = new Vector3[verts.Length];
-            var tris = asset.triangles;
             for (int t = 0; t < tris.Length; t += 3)
             {
                 int a = tris[t], b = tris[t + 1], c = tris[t + 2];
                 var fn = Vector3.Cross(verts[b] - verts[a], verts[c] - verts[a]);
                 normals[a] += fn; normals[b] += fn; normals[c] += fn;
             }
-            var groupSum = new Vector3[asset.GroupCount];
-            for (int i = 0; i < verts.Length; i++) groupSum[asset.groupOfVertex[i]] += normals[i];
+            var groupSum = new Vector3[groupCount];
+            for (int i = 0; i < verts.Length; i++) groupSum[groupOfVertex[i]] += normals[i];
             for (int i = 0; i < verts.Length; i++)
             {
-                var v = groupSum[asset.groupOfVertex[i]];
+                var v = groupSum[groupOfVertex[i]];
                 normals[i] = v.sqrMagnitude > 1e-12f ? v.normalized : Vector3.up;
             }
             return normals;

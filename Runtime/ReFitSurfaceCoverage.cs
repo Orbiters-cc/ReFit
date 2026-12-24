@@ -20,6 +20,8 @@ namespace Orbiters.ReFit
         private const double Reach = .03, Tension = 3;
         // Supports this near their room are watched: they hold in a solve that would take the clothing past it.
         private const float Nearby = .004f;
+        // A support asks for no more than what the clothing lacked at first and this: more is the fabric turning over it.
+        private const float Slack = .004f;
         // A shortfall under this is met; a fabric face turned farther than this from the garment under it is not over it.
         private const float Met = .0001f, Facing = .35f;
         // How far a point may be pushed.
@@ -230,15 +232,18 @@ namespace Orbiters.ReFit
             var near = new List<ReFitElasticCloth.Contact>();
             var wanting = new List<ReFitElasticCloth.Contact>();
             int corrected = 0;
+            var asked = new float?[vertexSupports.Count + supports.Count];
             for (int round = 0; round < Rounds; round++)
             {
                 float strength = FirstStrength * Mathf.Pow(SupportStrength / FirstStrength, Mathf.Min(1f, (float)round / RampRounds));
                 near.Clear();
-                Shortfalls(body, bodyDelta, deltas, (a, b, c, bary, normal, missing, facing, over, _) =>
+                Shortfalls(body, bodyDelta, deltas, (i, a, b, c, bary, normal, missing, over, _) =>
                 {
-                    if (missing <= -Nearby) return;
                     var pushed = Pushed(a) * bary.x + Pushed(b) * bary.y + Pushed(c) * bary.z;
-                    near.Add(new ReFitElasticCloth.Contact { a = a, b = b, c = c, bary = bary, normal = normal, amount = Vector3.Dot(pushed, normal) + missing / facing,
+                    float amount = Vector3.Dot(pushed, normal) + missing;
+                    asked[i] ??= Mathf.Max(0f, amount) + Slack;
+                    if (missing <= -Nearby) return;
+                    near.Add(new ReFitElasticCloth.Contact { a = a, b = b, c = c, bary = bary, normal = normal, amount = Mathf.Min(amount, asked[i].Value),
                         weight = strength * Mathf.Max(LeastArea, (float)over) });
                 });
                 if (!near.Exists(s => Wanting(s) > Met)) break;
@@ -256,7 +261,7 @@ namespace Orbiters.ReFit
             float max = 0, residual = 0;
             // Clearance of the support most at risk of clipping (RisksClipping); infinite when none is.
             float clipping = float.PositiveInfinity;
-            Shortfalls(body, bodyDelta, deltas, (a, b, c, bary, normal, missing, _, _, room) =>
+            Shortfalls(body, bodyDelta, deltas, (_, a, b, c, bary, normal, missing, _, room) =>
             {
                 if (a == b) return;
                 residual = Mathf.Max(residual, missing);
@@ -273,36 +278,37 @@ namespace Orbiters.ReFit
             float Wanting(in ReFitElasticCloth.Contact s) => s.amount - Vector3.Dot(Pushed(s.a) * s.bary.x + Pushed(s.b) * s.bary.y + Pushed(s.c) * s.bary.z, s.normal);
         }
 
-        private delegate void Shortfall(int a, int b, int c, Vector3 bary, Vector3 normal, float missing, float facing, double area, float room);
+        private delegate void Shortfall(int support, int a, int b, int c, Vector3 bary, Vector3 normal, float missing, double area, float room);
 
-        // What the clothing lacks of its room at each support, along the garment's own way out there.
+        // What the clothing lacks of its room at each support: along the garment's own way out at the clothing's points, along the
+        // clothing's at the garment's.
         // Dense samples of the garment constrain the inside of the clothing's faces; the clothing's points additionally catch
         // deep penetrations and folded cuffs whose faces no longer turn from the garment.
         private void Shortfalls(MeshSnapshot body, Vector3[] bodyDelta, Vector3[] deltas, Shortfall found)
         {
-            foreach (var s in vertexSupports)
+            for (int i = 0; i < vertexSupports.Count; i++)
             {
+                var s = vertexSupports[i];
                 int a = body.triangles[s.triangle * 3], b = body.triangles[s.triangle * 3 + 1], c = body.triangles[s.triangle * 3 + 2];
                 var motion = bodyDelta == null ? Vector3.zero : bodyDelta[a] * s.bary.x + bodyDelta[b] * s.bary.y + bodyDelta[c] * s.bary.z;
                 if (bodyDelta != null && motion.sqrMagnitude < 1e-10f) continue;
                 var skin = body.worldVertices[a] * s.bary.x + body.worldVertices[b] * s.bary.y + body.worldVertices[c] * s.bary.z + motion;
                 // Shapes are additive: each keeps the clearance the fit has, and does not repair it again.
                 float room = bodyDelta != null ? s.signedGap : Room(s.gap);
-                found(s.group, s.group, s.group, new Vector3(1f, 0f, 0f), s.normal, room - Vector3.Dot(basis[s.group] + deltas[s.group] - skin, s.normal), 1f, elastic.area[s.group], room);
+                found(i, s.group, s.group, s.group, new Vector3(1f, 0f, 0f), s.normal, room - Vector3.Dot(basis[s.group] + deltas[s.group] - skin, s.normal), elastic.area[s.group], room);
             }
-            foreach (var s in supports)
+            for (int i = 0; i < supports.Count; i++)
             {
+                var s = supports[i];
                 if (bodyDelta != null && bodyDelta[s.vertex].sqrMagnitude < 1e-10f) continue;
                 // The fabric found over it at first stays its own: the nearest face as it moves can be the other leg's or a lining's.
                 var a = basis[s.a] + deltas[s.a]; var b = basis[s.b] + deltas[s.b]; var c = basis[s.c] + deltas[s.c];
-                var normal = body.worldNormals[s.vertex];
                 var over = MeshSnapshot.Unit(Vector3.Cross(b - a, c - a));
-                float facing = Vector3.Dot(over, normal);
-                if (facing < Facing) continue;
+                if (Vector3.Dot(over, body.worldNormals[s.vertex]) < Facing) continue;
                 var skin = body.worldVertices[s.vertex] + (bodyDelta != null ? bodyDelta[s.vertex] : Vector3.zero);
                 float room = bodyDelta != null ? s.signedGap : Room(s.gap);
                 float clearance = Vector3.Dot(a * s.bary.x + b * s.bary.y + c * s.bary.z - skin, over);
-                found(s.a, s.b, s.c, s.bary, normal, room - clearance, facing, area[s.vertex], room);
+                found(vertexSupports.Count + i, s.a, s.b, s.c, s.bary, over, room - clearance, area[s.vertex], room);
             }
         }
 

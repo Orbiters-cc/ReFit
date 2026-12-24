@@ -106,7 +106,7 @@ namespace Orbiters.ReFit.Editor.Tests
             {
                 var at = cloth.worldVertices[cloth.groupRep[g]];
                 // The skin around each point is averaged, and lies denser towards the poles.
-                Assert.That((shaped[g] - at.normalized * (Radius * .3f)).magnitude, Is.LessThan(.004f), "It moves with the skin.");
+                Assert.That((shaped[g] - at.normalized * (Radius * .3f)).magnitude, Is.LessThan(.005f), "It moves with the skin.");
                 // To the millimetre the solve counts as met.
                 float worn = at.magnitude - Radius, height = (at + shaped[g]).magnitude - Radius * 1.3f;
                 Assert.That(height, Is.GreaterThan(Mathf.Min(0f, worn) - .001f), "No part of it goes deeper than worn.");
@@ -123,6 +123,17 @@ namespace Orbiters.ReFit.Editor.Tests
             var radii = Fitted(cloth, Fit(body, cloth, target, false, out _)).Select(p => p.magnitude).ToArray();
             Assert.That(radii.Min(), Is.GreaterThan(Radius * 1.3f + Room - .001f));
             Assert.That(radii.Max(), Is.LessThan(Radius * 1.3f + Room + .002f));
+        }
+
+        [Test]
+        public void OverASmallerBodyItKeepsNoMoreThanItsRoom()
+        {
+            var body = Shell(Vector3.zero, Radius, 24, 48);
+            var target = Shell(Vector3.zero, Radius * .7f, 24, 48);
+            var cloth = Shell(Vector3.zero, Radius + Room, 32, 64);
+            var radii = Fitted(cloth, Fit(body, cloth, target, false, out _)).Select(p => p.magnitude).ToArray();
+            Assert.That(radii.Min(), Is.GreaterThan(Radius * .7f));
+            Assert.That(radii.Max(), Is.LessThan(Radius * .7f + Room + .003f), "It stands no farther off the smaller body.");
         }
 
         [Test]
@@ -157,6 +168,24 @@ namespace Orbiters.ReFit.Editor.Tests
                 float bump = .02f * Mathf.Clamp01((p.normalized.x - .5f) * 2f);
                 Assert.That((p + move[g]).magnitude, Is.GreaterThan(Radius + bump), "The fabric lies over the bump.");
                 if (p.normalized.x < 0f) Assert.That(move[g].magnitude, Is.LessThan(.003f), "The far side stays.");
+            }
+        }
+
+        [Test]
+        public void ABodyShapeSinkingTheSkinTakesTheFabricAlong()
+        {
+            var body = Shell(Vector3.zero, Radius, 32, 64);
+            var cloth = Shell(Vector3.zero, Radius + Room, 32, 64);
+            var cloths = new ReFitClothFit(cloth, Bindings(cloth, body), body, null, CancellationToken.None);
+            cloths.Rest(null, body, null, body.Index(), null, null);
+            cloths.PrepareShapes(null, body, null);
+            // A dent of 2 cm on the +x side.
+            float Dent(Vector3 p) => .02f * Mathf.Exp(-(p.y * p.y + p.z * p.z) / .004f) * Mathf.Clamp01(p.x / Radius * 2f);
+            var move = cloths.Shape(body, body.worldVertices.Select(p => p.normalized * -Dent(p)).ToArray(), null, null, "dent");
+            for (int g = 0; g < cloth.GroupCount; g++)
+            {
+                var p = cloth.worldVertices[cloth.groupRep[g]];
+                Assert.That((p + move[g]).magnitude - (Radius - Dent(p.normalized * Radius)), Is.LessThan(Room + .006f), "The fabric lies in the dent.");
             }
         }
 

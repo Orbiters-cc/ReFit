@@ -26,7 +26,7 @@ namespace Orbiters.ReFit
         /// 21: that fit from coarse to fine, parts of the body wholly over or under the fabric, shapes draped by it always, the earlier
         /// passes and their settings gone).
         /// </summary>
-        public const int Revision = 21;
+        public const int Revision = 22;
 
         public static string Renderer(SkinnedMeshRenderer renderer, bool includeShapes)
         {
@@ -85,7 +85,6 @@ namespace Orbiters.ReFit
             var hash = Hash128.Compute("ReFit-binding-" + Revision);
             hash.Append(settings.coverDifferentBaseBody ? 1 : 0);
             hash.Append(settings.preserveClosedTubes ? 1 : 0);
-            hash.Append(settings.preserveLowerBodyCoverage ? 1 : 0);
             hash.Append(settings.maxProjectionDistance);
             hash.Append(settings.falloffStartDistance);
             hash.Append(settings.filterByNormal ? 1 : 0);

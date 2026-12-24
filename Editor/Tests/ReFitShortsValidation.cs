@@ -15,7 +15,7 @@ namespace Orbiters.ReFit.Editor.Tests
         public const string Assets = "Assets/__ReFitShortsQA/";
         public const string Output = "Temp/ReFitTests/shorts/";
 
-        public static string Run(string label, string garment = "OriginalShorts", bool render = true, bool coverage = true, float legSpread = 0)
+        public static string Run(string label, string garment = "OriginalShorts", bool render = true, float legSpread = 0)
         {
             bool winterpaw = garment == "Hoodie" || garment == "Glowsticks";
             var bodyPath = winterpaw || garment == "Tanktop" ? Assets + "WinterpawTarget.fbx" : "Assets/@ULTIREX V5/Ultirex_V5_beta.fbx";
@@ -50,7 +50,7 @@ namespace Orbiters.ReFit.Editor.Tests
                     mode = ReFitMode.Blendshape, assetRenderer = clothing,
                     targetAvatar = body.transform.root.gameObject, targetBodyRenderer = body,
                     targetBlendshapes = shapes.ToList(),
-                    settings = new ReFitSettings { replaceArmature = false, transferWeights = false, savePrefab = false, captureProjectionDebug = true, maxProjectionDebugGroups = 0, preserveLowerBodyCoverage = coverage }
+                    settings = new ReFitSettings { replaceArmature = false, transferWeights = false, savePrefab = false, captureProjectionDebug = true, maxProjectionDebugGroups = 0 }
                 };
                 if (winterpaw)
                 {

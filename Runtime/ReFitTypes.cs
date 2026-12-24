@@ -37,8 +37,6 @@ namespace Orbiters.ReFit
         /// refit cannot bend, follow the body's blendshapes when the avatar is built (Toolkit's Follow Body Blendshapes).
         /// </summary>
         public bool keepRigidPiecesOnBody;
-        /// <summary>Keep lower-body cloth over dense body surfaces between garment vertices, including inward-facing hems.</summary>
-        public bool preserveLowerBodyCoverage = true;
 
         /// <summary>
         /// Skin weights, when the armature is replaced: the change of skinning between the bodies, known where the clothing lies

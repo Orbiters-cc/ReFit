@@ -56,7 +56,7 @@ namespace Orbiters.ReFit
             bool useNormal = settings.filterByNormal;
             // A lower-body garment can contain an inward-facing lining and hard-edged hems.
             // Their shading normals must not send them to the far side of the same leg.
-            bool lowerBodyCloth = settings.preserveLowerBodyCoverage && ReFitSurfaceCoverage.IsLowerBodyCloth(asset, assetGroupRegions, tubularGroups);
+            bool lowerBodyCloth = ReFitSurfaceCoverage.IsLowerBodyCloth(asset, assetGroupRegions, tubularGroups);
             bool useRegion = settings.filterByBoneRegion && assetGroupRegions != null && bodyTriRegions != null;
 
             int invalid = 0;

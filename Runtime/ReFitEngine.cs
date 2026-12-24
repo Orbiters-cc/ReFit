@@ -1534,8 +1534,7 @@ namespace Orbiters.ReFit
             var bindings = new SurfaceBinding[groupCount];
             float cosMax = Mathf.Cos(settings.maxNormalAngle * Mathf.Deg2Rad);
             float range = Mathf.Max(settings.maxProjectionDistance * 2f, 0.05f);
-            bool lowerBodyCloth = settings.preserveLowerBodyCoverage &&
-                ReFitSurfaceCoverage.IsLowerBodyCloth(asset, state.assetGroupRegions, state.tubes.groups);
+            bool lowerBodyCloth = ReFitSurfaceCoverage.IsLowerBodyCloth(asset, state.assetGroupRegions, state.tubes.groups);
 
             Parallel.For(0, groupCount, g =>
             {
@@ -1579,8 +1578,7 @@ namespace Orbiters.ReFit
             int captureCount = max > 0 ? Mathf.Min(max, groupCount) : groupCount;
             var points = new ReFitProjectionDebugPoint[captureCount];
             var weightDebug = state.weightDebug;
-            bool lowerBodyCloth = state.settings.preserveLowerBodyCoverage &&
-                ReFitSurfaceCoverage.IsLowerBodyCloth(asset, state.assetGroupRegions, state.tubes.groups);
+            bool lowerBodyCloth = ReFitSurfaceCoverage.IsLowerBodyCloth(asset, state.assetGroupRegions, state.tubes.groups);
 
             for (int g = 0; g < captureCount; g++)
             {

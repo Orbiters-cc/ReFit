@@ -13,9 +13,11 @@ namespace Orbiters.ReFit
         // Rounds of finding the contacts and solving with them, at most; the contacts stiffen over the first ones. Done once only
         // this share of the points lacks more than Met of its room.
         private const int Rounds = 14, RampRounds = 8;
-        // The reach of a push over the cloth in the first rounds, and in those after.
-        private const double WideReach = .08, FineReach = .03;
+        // How closely the fabric follows the motion asked of it; the reach of a push over it in the first rounds, and in those after,
+        // which take it back by Settled of what the first pushed it off that motion, as far as the contacts let it.
+        private const double FollowReach = .015, WideReach = .08, FineReach = .03;
         private const int WideRounds = 8;
+        private const float Settled = .5f;
         // What the first rounds leave a contact lacking beyond this is no bump under the fabric but skin at odds with other skin.
         private const float FineMost = .014f;
         private const float Met = .001f, MetShare = .001f;
@@ -106,7 +108,7 @@ namespace Orbiters.ReFit
 
         private struct Cover { public int a, b, c; public Vector3 bary; }
 
-        private ReFitElasticCloth elastic, fine;
+        private ReFitElasticCloth follow, elastic, fine;
         private FabricPoint[] points;
         private MeshBvh solidIndex;
         private float[] skinArea, skinGap, skinLack, skinOff, shapeGaps, shapeLack;
@@ -149,6 +151,7 @@ namespace Orbiters.ReFit
                 trust[g] = Mathf.Max(LeastTrust, reached / (1f + alone) / ((1f + distance * distance) * (1f + apart / (Disagreement * Disagreement))));
             });
             var ties = Ties(authoredSurface, authoredIndex);
+            follow = new ReFitElasticCloth(authored, groupTriangles, adjacency, trust, ties, FollowReach);
             elastic = new ReFitElasticCloth(authored, groupTriangles, adjacency, trust, ties, WideReach);
             var held = new float[groupCount];
             for (int g = 0; g < groupCount; g++) held[g] = 1f;
@@ -552,8 +555,12 @@ namespace Orbiters.ReFit
             var move = new double[groupCount * 3];
             for (int g = 0; g < groupCount; g++) { move[3 * g] = wish[g].x; move[3 * g + 1] = wish[g].y; move[3 * g + 2] = wish[g].z; }
             var contacts = new List<ReFitElasticCloth.Contact>();
-            var workspace = new ReFitElasticCloth.Workspace(wish);
-            int iterations = elastic.Solve(move, workspace, contacts, FirstIterations);
+            int iterations = follow.Solve(move, wish, contacts, FirstIterations);
+            // The fabric takes the motion asked of it, then gives way from there: far around first, then close by.
+            var followed = Motions();
+            var from = followed;
+            var beyond = new double[move.Length];
+            var workspace = new ReFitElasticCloth.Workspace(new Vector3[groupCount]);
             var position = new Vector3[groupCount];
             var surface = MeshSnapshot.FromWorld(basis, groupTriangles, false);
             MeshBvh index = null;
@@ -571,17 +578,15 @@ namespace Orbiters.ReFit
             // Skin pressed against skin cannot all be met: the round that lacks the least is kept.
             double lacking = 0, least = double.MaxValue;
             double[] best = null;
-            // The stiff cloth takes its shape first; what is left to give way then does so close by, from that shape.
-            Vector3[] shape = null;
-            double[] beyond = null;
             for (; ; round++)
             {
                 if (round == WideRounds)
                 {
-                    shape = new Vector3[groupCount];
-                    for (int g = 0; g < groupCount; g++) shape[g] = new Vector3((float)move[3 * g], (float)move[3 * g + 1], (float)move[3 * g + 2]);
-                    beyond = new double[move.Length];
-                    workspace = new ReFitElasticCloth.Workspace(new Vector3[groupCount]);
+                    from = Motions();
+                    Array.Clear(beyond, 0, beyond.Length);
+                    var back = new Vector3[groupCount];
+                    for (int g = 0; g < groupCount; g++) back[g] = (followed[g] - from[g]) * Settled;
+                    workspace = new ReFitElasticCloth.Workspace(back);
                 }
                 cancellation.ThrowIfCancellationRequested();
                 watch.Restart();
@@ -603,25 +608,31 @@ namespace Orbiters.ReFit
                     {
                         var plane = planes[i];
                         if (Wanting(plane) <= 0f) continue;
-                        if (shape != null) plane.amount -= Vector3.Dot(plane.normal, shape[plane.a] * plane.bary.x + shape[plane.b] * plane.bary.y + shape[plane.c] * plane.bary.z);
-                        if (shape != null && plane.amount > FineMost) continue;
+                        plane.amount -= Vector3.Dot(plane.normal, from[plane.a] * plane.bary.x + from[plane.b] * plane.bary.y + from[plane.c] * plane.bary.z);
+                        if (round >= WideRounds && plane.amount > FineMost) continue;
                         contacts.Add(plane);
                     }
-                    if (shape == null) { iterations += elastic.Solve(move, workspace, contacts, RoundIterations); continue; }
-                    iterations += fine.Solve(beyond, workspace, contacts, RoundIterations);
+                    iterations += (round < WideRounds ? elastic : fine).Solve(beyond, workspace, contacts, RoundIterations);
                     for (int g = 0; g < groupCount; g++)
-                        for (int a = 0; a < 3; a++) move[3 * g + a] = shape[g][a] + beyond[3 * g + a];
+                        for (int a = 0; a < 3; a++) move[3 * g + a] = from[g][a] + beyond[3 * g + a];
                 }
                 solveMs += watch.ElapsedMilliseconds;
                 progress?.Invoke((round + 1f) / Rounds);
             }
             move = best ?? move;
-            var result = new Vector3[groupCount];
-            for (int g = 0; g < groupCount; g++) result[g] = new Vector3((float)move[3 * g], (float)move[3 * g + 1], (float)move[3 * g + 2]);
+            var result = Motions();
             MoveAsOne(basis, result);
+            progress?.Invoke(1f);
             report?.Info("cloth-fit-drape", $"Draped {label}: the skin came {deepest * 1000f:0.0} mm through at most, {worst * 1000f:0.0} mm after {round} rounds with " +
                                             $"{contacts.Count} contacts ({iterations} iterations: solving {solveMs} ms, contacts {queryMs} ms; {groupCount} fabric points, {candidates.Length} skin points).");
             return result;
+
+            Vector3[] Motions()
+            {
+                var motions = new Vector3[groupCount];
+                for (int g = 0; g < groupCount; g++) motions[g] = new Vector3((float)move[3 * g], (float)move[3 * g + 1], (float)move[3 * g + 2]);
+                return motions;
+            }
 
             void Place()
             {

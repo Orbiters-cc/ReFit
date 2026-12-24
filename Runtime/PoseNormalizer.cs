@@ -46,6 +46,9 @@ namespace Orbiters.ReFit
         /// already at the target's scale and position; the source body is brought to target space for comparison.
         /// </summary>
         public bool assetInTargetSpace;
+        /// <summary>True when the asset's joints lay elsewhere than the source's and taking the source's pose moved it by more than
+        /// <see cref="PoseNormalizer.ReposedBy"/>: it was not made in place over the source body, whose limbs may come through it.</summary>
+        internal bool assetReposed;
         /// <summary>True when source and target are the same avatar (Blendshape mode without a distinct source).</summary>
         public bool sourceIsTarget;
         /// <summary>Name-based map of staged asset bones to staged source bones (standalone assets only; values may be null).</summary>
@@ -1010,7 +1013,18 @@ namespace Orbiters.ReFit
                     applied = 0;
                     report.Info("source-pose-preserved", $"Kept the asset's scene pose: source-joint snapping worsened mean/P95 surface distance from {before.x:F4}/{before.y:F4}m to {after.x:F4}/{after.y:F4}m.");
                 }
+                else stage.assetReposed = MeanDistance(beforePose, afterPose) > ReposedBy;
             }
+        }
+
+        /// <summary>The average motion (metres) above which the source's pose moved the asset to another place.</summary>
+        internal const float ReposedBy = .03f;
+
+        private static float MeanDistance(Vector3[] a, Vector3[] b)
+        {
+            double sum = 0;
+            for (int i = 0; i < a.Length; i++) sum += (a[i] - b[i]).magnitude;
+            return a.Length > 0 ? (float)(sum / a.Length) : 0f;
         }
 
         private static int CountSkinBones(NormalizedStage stage)

@@ -296,6 +296,8 @@ namespace Orbiters.ReFit
             public bool wantMesh;
             public bool replace;
             public bool sourceIsTarget;
+            // The clothing took the source's pose from elsewhere (NormalizedStage.assetReposed).
+            public bool assetReposed;
 
             public MeshSnapshot asset;
             public ReFitTubeField tubes;
@@ -578,6 +580,7 @@ namespace Orbiters.ReFit
                 }
 
                 state.asset = MeshSnapshot.Capture(stage.assetRenderer, true, assetShapeOverrides, report);
+                state.assetReposed = stage.assetReposed;
                 if (state.targetSpaceBaseLocalDeltas != null)
                     state.targetSpaceBaseGroupDeltas = ToRendererWorldGroupDeltas(
                         state.asset,
@@ -1456,7 +1459,7 @@ namespace Orbiters.ReFit
             state.clothFit = new ReFitClothFit(asset, bindings, firstSnap, state.assetGroupRegions, state.cancellationToken)
             {
                 useElastic = settings.elasticFit, targetMasks = state.targetTriCrossMasks,
-                resized = settings.coverDifferentBaseBody && settings.enableClearanceCorrection &&
+                resized = state.assetReposed || settings.coverDifferentBaseBody && settings.enableClearanceCorrection &&
                           (settings.madeForAnotherBody || AuthoredUnder(asset, bindings, firstSnap) > MadeForAnotherShare),
             };
             primaryGroupDeltas = state.clothFit.Fit(firstSnap, state.sourceTriRegionMasks, state.registration, targetBasis, bvhTarget,

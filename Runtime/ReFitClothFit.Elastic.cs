@@ -11,8 +11,8 @@ namespace Orbiters.ReFit
     internal sealed partial class ReFitClothFit
     {
         // Rounds of finding the contacts and solving with them; a contact met to this much is met.
-        private const int Rounds = 14;
-        private const float Met = .0002f, Nearby = .004f;
+        private const int Rounds = 14, RampRounds = 8;
+        private const float Met = .001f, MetShare = .002f, Nearby = .004f;
         private const int FirstIterations = 300, RoundIterations = 25, RoundSolves = 3;
         // How far the skin's hold on the fabric's motion reaches, and how unlike (metres) the motions of the skin around a point
         // are when it follows them half as much.
@@ -20,7 +20,7 @@ namespace Orbiters.ReFit
         // A motion is trusted less the more it differs from the motions around it, averaged this many times over the neighbours.
         private const int AroundPasses = 4;
         private const int LiftPasses = 4, UpPasses = 2;
-        private const float OwnRay = 1f, SolidMain = 1f, EnclosedReach = .4f, UnknownTrust = .001f, MostSunk = .065f, FluffThickness = .05f, WrapTrust = 1f, MostApart = 1f, SlidWish = 1f, BulgeFacing = .7f, Shrunk = 1e-14f, RampShare = 1f, OwnShare = .3f;
+        private const float OwnRay = 1f, SolidMain = 1f, EnclosedReach = .4f, UnknownTrust = .001f, MostSunk = .065f, FluffThickness = .05f, WrapTrust = 1f, MostApart = 1f, SlidWish = 1f, RaisedLeast = .01f, BulgeFacing = .7f, Shrunk = 1e-14f, OwnShare = .3f;
         // Contacts: how far a point of the fabric may lie under its skin, how far out of the skin its fabric is looked for.
         private const float SunkReach = .08f;
         // A contact asks the fabric for no more than the motion of its skin, what the fabric lacked of its room as made, and this
@@ -426,17 +426,18 @@ namespace Orbiters.ReFit
             float deepest = 0f, worst = 0f;
             int round = 0;
             float strength = 0f;
+            int wanting = 0;
             for (; round < Rounds; round++)
             {
                 cancellation.ThrowIfCancellationRequested();
                 watch.Restart();
-                strength = FirstStrength * Mathf.Pow(ContactStrength / FirstStrength, Mathf.Min(1f, round / (Rounds * RampShare)));
+                strength = FirstStrength * Mathf.Pow(ContactStrength / FirstStrength, Mathf.Min(1f, (float)round / RampRounds));
                 Place();
                 if (index == null) index = MeshSnapshot.BuildIndex(surface); else index.Refit(surface.worldVertices);
                 worst = FindContacts();
                 if (round == 0) deepest = worst;
                 queryMs += watch.ElapsedMilliseconds;
-                if (worst <= Met) break;
+                if (wanting <= MetShare * (points.Length + candidates.Length)) break;
                 watch.Restart();
                 // A contact only pushes: of those near, the ones wanting hold in each solve.
                 for (int k = 0; k < RoundSolves; k++)
@@ -512,6 +513,7 @@ namespace Orbiters.ReFit
                     skinContacts[c] = Hold(a, b, d, on.bary, normal, Vector3.Dot(skin, normal) + skinGaps[c], skinArea[t]);
                 });
                 planes.Clear();
+                wanting = 0;
                 float most = 0f;
                 foreach (var contact in fabricContacts) Collect(contact);
                 foreach (var contact in skinContacts) Collect(contact);
@@ -521,7 +523,9 @@ namespace Orbiters.ReFit
                 {
                     if (contact.weight <= 0f) return;
                     planes.Add(contact);
-                    most = Mathf.Max(most, Wanting(contact));
+                    float want = Wanting(contact);
+                    if (want > Met) wanting++;
+                    most = Mathf.Max(most, want);
                 }
             }
 
@@ -616,7 +620,8 @@ namespace Orbiters.ReFit
                 int t = candidates[c];
                 if (grown != null && grown[t])
                 {
-                    known[c] = SkinGap(target.worldVertices[t], target.worldNormals[t], start, startIndex, true, out gaps[c], out lacks[c], out covers[c]);
+                    known[c] = SkinGap(target.worldVertices[t], target.worldNormals[t], start, startIndex, true, out gaps[c], out lacks[c], out covers[c]) &&
+                               (lacks[c] < SamePlace || At(raised, covers[c]).sqrMagnitude > RaisedLeast * RaisedLeast);
                     return;
                 }
                 known[c] = SkinGap(at[t], up[t], fabric, index, sunk != null && sunk[t], out gaps[c], out lacks[c], out covers[c]);

@@ -108,18 +108,19 @@ namespace Orbiters.ReFit
         {
             var authored = new Vector3[groupCount];
             for (int g = 0; g < groupCount; g++) authored[g] = asset.worldVertices[asset.groupRep[g]];
+            MeshBvh outerSource = null;
             bodyMasks = targetMasks;
             if (!resized)
-                return Fit(authored, source, sourceTriangleMasks, registration, target, targetIndex, HeadVertices(target, targetRegions), falloff, report, progress);
+                return Fit(authored, source, ref outerSource, sourceTriangleMasks, registration, target, targetIndex, HeadVertices(target, targetRegions), falloff, report, progress);
             // Clothing of another body goes around the body it was resized onto first, and from there onto the target.
             wrapping = true;
             bodyMasks = sourceTriangleMasks;
-            var wrap = Fit(authored, source, sourceTriangleMasks, ReFitBodyRegistration.OntoItself(source), source, source.Index(),
+            var wrap = Fit(authored, source, ref outerSource, sourceTriangleMasks, ReFitBodyRegistration.OntoItself(source), source, source.Index(),
                 HeadVertices(source, sourceTriangleMasks), null, report, p => progress?.Invoke(p * .4f));
             wrapping = false;
             bodyMasks = targetMasks;
             for (int g = 0; g < groupCount; g++) authored[g] += wrap[g];
-            var fit = Fit(authored, source, sourceTriangleMasks, registration, target, targetIndex, HeadVertices(target, targetRegions), falloff, report,
+            var fit = Fit(authored, source, ref outerSource, sourceTriangleMasks, registration, target, targetIndex, HeadVertices(target, targetRegions), falloff, report,
                 p => progress?.Invoke(.4f + p * .6f));
             for (int g = 0; g < groupCount; g++) fit[g] += wrap[g];
             return fit;
@@ -138,7 +139,7 @@ namespace Orbiters.ReFit
         private static bool[] HeadVertices(MeshSnapshot body, int[] masks) =>
             HeadVertices(body, masks != null ? Array.ConvertAll(masks, m => m == SurfaceBindingSolver.RegionMask(BodyRegion.Head) ? BodyRegion.Head : BodyRegion.Unknown) : null);
 
-        private Vector3[] Fit(Vector3[] authored, MeshSnapshot source, int[] sourceTriangleMasks, ReFitBodyRegistration registration, MeshSnapshot target,
+        private Vector3[] Fit(Vector3[] authored, MeshSnapshot source, ref MeshBvh outerSource, int[] sourceTriangleMasks, ReFitBodyRegistration registration, MeshSnapshot target,
             MeshBvh targetIndex, bool[] head, float[] falloff, ReFitReport report, Action<float> progress)
         {
             var steps = new ReFitEngine.StepTimer();
@@ -198,7 +199,7 @@ namespace Orbiters.ReFit
             var sunk = new bool[targetCount];
             this.authored = authored;
             steps.Lap("indices");
-            var hem = HemDistance();
+            var hem = wrapping ? HemDistance() : null;
             var counterpartPoint = new Vector3[targetCount];
             var counterpartNormal = new Vector3[targetCount];
             var hidden = target.HiddenVertices();
@@ -248,12 +249,14 @@ namespace Orbiters.ReFit
                 raised = Raise(start, target, grown);
                 for (int g = 0; raised != null && g < groupCount; g++) { motions[g] += raised[g]; start[g] += raised[g]; }
             }
-            var startSurface = MeshSnapshot.FromWorld(start, groupTriangles, false);
-            var startIndex = MeshSnapshot.BuildIndex(startSurface);
+            // Only grown-skin queries need the start surface's normals.
+            var startSurface = raised != null ? MeshSnapshot.FromWorld(start, groupTriangles, false) : null;
+            var startIndex = wrapping && details.Length == 0 ? authoredIndex : MeshSnapshot.BuildIndex(start, groupTriangles);
             var under = new bool[targetCount];
             Parallel.For(0, targetCount, t => under[t] = (covered[t] || raised != null && grown[t]) && (hidden == null || !hidden[t]) && startIndex.ClosestPoint(target.worldVertices[t], GrownReach).Found);
             if (raised != null)
             {
+                hem = HemDistance();
                 using var startPin = startIndex.PinScope();
                 var startRays = new CoverageRays(startPin.View, startSurface);
                 Parallel.For(0, targetCount, t => grown[t] = grown[t] && under[t] &&
@@ -267,15 +270,22 @@ namespace Orbiters.ReFit
             var candidateList = new List<int>();
             for (int t = 0; t < targetCount; t++) if (near[t]) candidateList.Add(t);
             var skinTrust = new float[skin?.position.Length ?? 0];
+            // A point can contribute to many groups. Mark the union once before the parallel walk.
+            if (samples != null)
+                foreach (var group in samples)
+                    foreach (int k in group) skinTrust[k] = -1f;
             Parallel.For(0, skinTrust.Length, k =>
             {
+                if (skinTrust[k] == 0f) return;
                 var laid = targetIndex.ClosestPoint(skin.position[k] + skin.motion[k], MaxReach);
                 float apart = (laid.Found ? laid.Distance : MaxReach) / CounterpartReach;
                 skinTrust[k] = 1f / (1f + apart * apart);
             });
             steps.Lap("grown skin");
             BuildSolid(target, main, beside, enclosed);
-            BuildPoints(made, source, MeshSnapshot.BuildIndex(source, Outer(source, source == target ? enclosed : Enclosed(source, sourceIndex))), sourceTriangleMasks,
+            // Wrapping and final placement share the source, including its enclosure tests and face mask.
+            outerSource ??= MeshSnapshot.BuildIndex(source, Outer(source, source == target ? enclosed : Enclosed(source, sourceIndex)));
+            BuildPoints(made, source, outerSource, sourceTriangleMasks,
                 registered, target, targetIndex, resized ? FabricUp(authoredSurface, authoredIndex) : null);
             steps.Lap("points");
             if (wrapping) Lift(motions);

@@ -700,7 +700,8 @@ namespace Orbiters.ReFit
             lock (known) return known.main ??= ComputeMainSurface();
         }
 
-        private bool[] ComputeMainSurface()
+        /// <summary>Per vertex, the connected part of the surface it is on (vertices at one place joined): a vertex standing for the part.</summary>
+        public int[] Parts()
         {
             int count = worldVertices.Length;
             var root = new int[count];
@@ -718,17 +719,18 @@ namespace Orbiters.ReFit
                 Join(triangles[t], triangles[t + 1]);
                 Join(triangles[t], triangles[t + 2]);
             }
-            var sizes = new Dictionary<int, int>();
-            for (int i = 0; i < count; i++)
-            {
-                int r = Find(i);
-                sizes[r] = sizes.TryGetValue(r, out int n) ? n + 1 : 1;
-            }
-            int largest = -1, most = 0;
-            foreach (var pair in sizes) if (pair.Value > most) { most = pair.Value; largest = pair.Key; }
-            var main = new bool[count];
-            for (int i = 0; i < count; i++) main[i] = Find(i) == largest;
-            return main;
+            for (int i = 0; i < count; i++) root[i] = Find(i);
+            return root;
+        }
+
+        private bool[] ComputeMainSurface()
+        {
+            var part = Parts();
+            var sizes = new int[part.Length];
+            foreach (int p in part) sizes[p]++;
+            int largest = -1;
+            for (int p = 0; p < sizes.Length; p++) if (sizes[p] > 0 && (largest < 0 || sizes[p] > sizes[largest])) largest = p;
+            return System.Array.ConvertAll(part, p => p == largest);
         }
 
         /// <summary>World-space point at barycentric coordinates of a triangle.</summary>

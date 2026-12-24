@@ -9,19 +9,19 @@ namespace Orbiters.ReFit
     /// The clothing as one elastic surface: its welded groups' displacement from the clothing as authored, bent and stretched
     /// as little as its wishes allow. Minimises, over the displacement u of the groups,
     /// <code>
-    /// Bend^4 |M^-1/2 L u|² + Stretch² u.L u          (authored wrinkles kept: only the displacement is smoothed)
+    /// reach^4 |M^-1/2 L u|² + (Stretch reach)² u.L u          (authored wrinkles kept: only the displacement is smoothed)
     /// + sum M a |u - wish|²                          (each group's own wish, the motion of the skin under it, by its trust a)
     /// + sum tie |u_g - u(host)|²                     (a button, a lining, a belt: moves as the fabric it lies on)
     /// + sum w (n.u(point) - amount)²                 (contacts: a point of the fabric to be held out along n)
     /// </code>
     /// with L the cotangent Laplacian of the authored clothing and M its area per group. A contact moves the fabric around it
-    /// over a length of about Bend, with no crease at its edge, so a lone sunk vertex takes its neighbours along instead of
+    /// over a length of about reach, with no crease at its edge, so a lone sunk vertex takes its neighbours along instead of
     /// standing out as a spike. All but the contacts is fixed: the shapes of a refit are solved with the same system.
     /// </summary>
     internal sealed class ReFitElasticCloth
     {
-        // The reach of a push over the fabric (metres), and how far stretching counts beside bending.
-        private const double Bend = .03, Stretch = .01;
+        // How far stretching counts beside bending, as a share of the reach: a tilt is not carried on past a few reaches.
+        private const double Stretch = 1;
         // Groups with less area than this (metres²: slivers of a bevelled seam) count as this much; cotangents within bounds.
         private const double LeastArea = 4e-6, LeastCotangent = .05, MostCotangent = 5;
         private const double TieStrength = 100;
@@ -48,10 +48,14 @@ namespace Orbiters.ReFit
         private readonly int[] start, next;
         private readonly double[] edge, total, diagonal, trust;
         private readonly Tie[] ties;
+        private readonly double bend, stretch;
 
         /// <param name="trust">Per group, how much its wish counts (1: fully).</param>
-        public ReFitElasticCloth(Vector3[] positions, int[] triangles, IReadOnlyList<int>[] adjacency, float[] trust, List<Tie> ties)
+        /// <param name="reach">The reach of a push over the fabric (metres).</param>
+        public ReFitElasticCloth(Vector3[] positions, int[] triangles, IReadOnlyList<int>[] adjacency, float[] trust, List<Tie> ties, double reach)
         {
+            stretch = Stretch * reach * (Stretch * reach);
+            bend = reach * reach * reach * reach;
             count = positions.Length;
             this.ties = ties.ToArray();
             area = new double[count];
@@ -81,7 +85,6 @@ namespace Orbiters.ReFit
                     edge[e] = Math.Min(MostCotangent, Math.Max(LeastCotangent, edge[e]));
                     total[g] += edge[e];
                 }
-            double bend = Bend * Bend * Bend * Bend, stretch = Stretch * Stretch;
             this.trust = new double[count];
             diagonal = new double[count];
             for (int g = 0; g < count; g++)
@@ -128,7 +131,7 @@ namespace Orbiters.ReFit
                 {
                     count = count, start = pstart, next = pnext, edge = pedge, total = ptotal, area = parea, diagonal = pdiagonal, trust = ptrust,
                     ties = pties, tieCount = ties.Length, contacts = pheld, contactCount = held.Length,
-                    bend = Bend * Bend * Bend * Bend, stretch = Stretch * Stretch,
+                    bend = bend, stretch = stretch,
                 };
                 return ReFitElasticKernels.Solve(&system, u, m, pwork, most, tolerance);
             }

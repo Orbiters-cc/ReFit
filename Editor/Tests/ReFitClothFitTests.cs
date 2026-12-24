@@ -29,7 +29,7 @@ namespace Orbiters.ReFit.Editor.Tests
         [Test]
         public void OnePushedPointTakesTheFabricAroundItAlong()
         {
-            var (cloth, elastic) = Elastic(.02f);
+            var (cloth, elastic) = Elastic(1f);
             int pushed = cloth.groupOfVertex[1 + 11 * 48];
             var normal = cloth.worldVertices[cloth.groupRep[pushed]].normalized;
             var contact = new ReFitElasticCloth.Contact
@@ -133,7 +133,7 @@ namespace Orbiters.ReFit.Editor.Tests
             var cloth = Shell(Vector3.zero, Radius, 24, 48);
             var triangles = cloth.triangles.Select(v => cloth.groupOfVertex[v]).ToArray();
             return (cloth, new ReFitElasticCloth(Fitted(cloth, new Vector3[cloth.GroupCount]), triangles, cloth.groupAdjacency,
-                Enumerable.Repeat(trust, cloth.GroupCount).ToArray(), new List<ReFitElasticCloth.Tie>()));
+                Enumerable.Repeat(trust, cloth.GroupCount).ToArray(), new List<ReFitElasticCloth.Tie>(), .03));
         }
 
         private static Vector3 Moved(double[] move, int g) => new Vector3((float)move[3 * g], (float)move[3 * g + 1], (float)move[3 * g + 2]);

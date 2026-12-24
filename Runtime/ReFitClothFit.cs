@@ -142,6 +142,7 @@ namespace Orbiters.ReFit
         {
             var steps = new ReFitEngine.StepTimer();
             // 1. The motion of the skin under each group (the skin around it where none is under it).
+            this.authored = authored;
             var authoredSurface = MeshSnapshot.FromWorld(authored, groupTriangles, false);
             var authoredIndex = MeshSnapshot.BuildIndex(authoredSurface);
             var sourceCovered = new bool[source.worldVertices.Length];
@@ -159,6 +160,8 @@ namespace Orbiters.ReFit
                 for (int k = 0; k < s.Length; k++) motion += skin.motion[s[k]] * weights[g][k];
                 motions[g] = motion * (falloff != null ? falloff[g] : 1f);
             });
+            pieceSkin = PieceSkin(source, authoredSurface);
+            FollowSkin(source, registration.registered, falloff, motions);
             MoveAsOne(authored, motions);
             var start = new Vector3[groupCount];
             for (int g = 0; g < groupCount; g++) start[g] = authored[g] + motions[g];
@@ -182,13 +185,14 @@ namespace Orbiters.ReFit
             // none of the skin they lie on).
             var beside = new bool[targetCount];
             var sunk = new bool[targetCount];
-            this.authored = authored;
             steps.Lap("indices");
             var hem = HemDistance();
             var counterpartPoint = new Vector3[targetCount];
             var counterpartNormal = new Vector3[targetCount];
             var hidden = target.HiddenVertices();
             var main = target.MainSurface();
+            var sourceMain = source.MainSurface();
+            var onTrunk = new bool[targetCount];
             var enclosed = Enclosed(target, targetIndex);
             Parallel.For(0, targetCount, t =>
             {
@@ -207,12 +211,13 @@ namespace Orbiters.ReFit
                     counterpart = outward.Found && (!inward.Found || outward.Distance < inward.Distance) ? outward : inward;
                     beyond[t] = counterpart.Found && !outward.Found;
                 }
-                if (!counterpart.Found) { unmatched[t] = true; return; }
+                if (!counterpart.Found) { unmatched[t] = true; beside[t] = !resized && main[t]; return; }
                 var sp = source.BaryPoint(counterpart.TriangleOrNone, counterpart.Bary);
                 var sn = source.BaryNormal(counterpart.TriangleOrNone, counterpart.Bary);
-                covered[t] = Covered(sp, sn, authoredSurface, authoredIndex);
+                covered[t] = Covered(sp, sn, authoredSurface, authoredIndex) && !Behind(sp, sn, source, sourceIndex, authoredSurface, authoredIndex);
                 if (!covered[t] && wrapping) covered[t] = sunk[t] = Sunk(sp, sn, authoredSurface, authoredIndex, hem);
                 beside[t] = covered[t] || !resized && main[t];
+                onTrunk[t] = sourceMain[source.triangles[counterpart.TriangleOrNone * 3]];
                 counterpartPoint[t] = sp;
                 counterpartNormal[t] = sn;
             });
@@ -225,18 +230,25 @@ namespace Orbiters.ReFit
             // 3. The drape over the target.
             var grown = new bool[targetCount];
             raised = null;
+            skinArea = SkinArea(target);
+            var over = new List<int>();
+            var thick = new bool[targetCount];
+            Parallel.For(0, targetCount, t => thick[t] = !enclosed[t] && Thick(target.worldVertices[t], target.worldNormals[t], target, targetIndex));
+            var parts = Parts(target, main, hidden, enclosed);
+            var standing = SettleKnown(source, sourceMain, onTrunk, parts, thick, unmatched, covered, beside, counterpartPoint, counterpartNormal, authoredSurface, authoredIndex, over);
             if (!wrapping)
             {
-                Parallel.For(0, targetCount, t =>
-                    grown[t] = (unmatched[t] || beyond[t] && covered[t]) && !head[t] && !enclosed[t] && Thick(target.worldVertices[t], target.worldNormals[t], target, targetIndex));
+                for (int t = 0; t < targetCount; t++) grown[t] = (unmatched[t] || beyond[t] && covered[t]) && !head[t] && thick[t];
                 raised = Raise(start, target, grown);
                 for (int g = 0; raised != null && g < groupCount; g++) { motions[g] += raised[g]; start[g] += raised[g]; }
             }
             var startSurface = MeshSnapshot.FromWorld(start, groupTriangles, false);
             var startIndex = MeshSnapshot.BuildIndex(startSurface);
+            bool anyGrown = raised != null | SettleNew(standing, target, startSurface, startIndex, grown, over);
+            if (anyGrown) raised ??= new Vector3[groupCount];
             var under = new bool[targetCount];
             Parallel.For(0, targetCount, t => under[t] = (hidden == null || !hidden[t]) && startIndex.ClosestPoint(target.worldVertices[t], GrownReach).Found);
-            if (raised != null)
+            if (anyGrown)
             {
                 Parallel.For(0, targetCount, t => grown[t] = grown[t] && under[t] &&
                     (Covered(target.worldVertices[t], target.worldNormals[t], startSurface, startIndex) ||
@@ -257,6 +269,8 @@ namespace Orbiters.ReFit
             });
             steps.Lap("grown skin");
             BuildSolid(target, main, beside, enclosed);
+            overSkin = over.ToArray();
+            OverRooms(target);
             BuildPoints(made, source, MeshSnapshot.BuildIndex(source, Outer(source, source == target ? enclosed : Enclosed(source, sourceIndex))), sourceTriangleMasks,
                 registered, target, targetIndex, resized ? FabricUp(authoredSurface, authoredIndex) : null);
             steps.Lap("points");
@@ -303,6 +317,7 @@ namespace Orbiters.ReFit
             shapeSurface = MeshSnapshot.WorldSurface.Of(target.worldVertices, target.triangles);
             shapeGaps = Gaps(fitted, target, solidIndex);
             shapeCandidates = SkinGaps(shapeCandidates, target.worldVertices, target.worldNormals, null, surface, index);
+            FittedOver(target, surface, index);
         }
 
         /// <summary>
@@ -365,6 +380,14 @@ namespace Orbiters.ReFit
                 if (index.Ray(origin, straight + around * s, CoverReach, true, facing).Found && ++hits >= 2) return true;
             }
             return false;
+        }
+
+        // Skin whose fabric straight out of it lies past other skin of its body (the underside of a feather) holds none of it.
+        private static bool Behind(Vector3 point, Vector3 up, MeshSnapshot body, MeshBvh bodyIndex, MeshSnapshot fabric, MeshBvh index)
+        {
+            var origin = point + up * .0005f;
+            var cover = index.Ray(origin, up, CoverReach, true, SurfaceRules.Facing(fabric.FaceNormals, up, Facing));
+            return cover.Found && bodyIndex.Ray(origin, up, cover.Distance, true, SurfaceRules.Facing(body.FaceNormals, -up, .1f)).Found;
         }
 
         // ------------------------------------------------------------------

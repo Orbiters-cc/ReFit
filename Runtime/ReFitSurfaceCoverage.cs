@@ -31,6 +31,8 @@ namespace Orbiters.ReFit
         // Clothing left short of its targeted clearance clips only inside the surface it covers or this close to it.
         // Farther out it only has less room than the correction aims for: not worth a warning.
         internal const float ClipTolerance = .001f;
+        // How far in from the skin the fabric it was paired with is looked for.
+        private const float BehindReach = .1f;
         // A remaining shortfall below this is solver noise.
         private const float ShortTolerance = .0005f;
         private struct Support
@@ -261,17 +263,42 @@ namespace Orbiters.ReFit
             float max = 0, residual = 0;
             // Clearance of the support most at risk of clipping (RisksClipping); infinite when none is.
             float clipping = float.PositiveInfinity;
-            Shortfalls(body, bodyDelta, deltas, (_, a, b, c, bary, normal, missing, _, room) =>
+            MeshSnapshot fabric = null; MeshBvh fabricIndex = null;
+            Shortfalls(body, bodyDelta, deltas, (i, a, b, c, bary, normal, missing, _, room) =>
             {
                 if (a == b) return;
                 residual = Mathf.Max(residual, missing);
-                if (RisksClipping(missing, room - missing)) clipping = Mathf.Min(clipping, room - missing);
+                float clearance = room - missing;
+                if (!RisksClipping(missing, clearance)) return;
+                if (clearance < -ClipTolerance)
+                {
+                    // Inside the plane of the fabric it was paired with is not under the fabric: the two slid apart (a point below
+                    // a hem, a shape moving it along the garment), and the plane goes on beyond the fabric.
+                    if (!(Behind(supports[i - vertexSupports.Count].vertex) is float depth)) return;
+                    clearance = Mathf.Max(clearance, -depth);
+                }
+                clipping = Mathf.Min(clipping, clearance);
             });
             for (int g = 0; g < deltas.Length; g++) max = Mathf.Max(max, (deltas[g] - original[g]).magnitude);
             report?.Info("surface-coverage", $"{label}: {supports.Count + vertexSupports.Count} supports on {garmentName}, {corrected} of them pushing, maximum coverage " +
                 $"correction {max * 1000:F3}mm, last support residual {residual * 1000:F3}mm short of the targeted clearance. Support residual is not a full mesh-intersection test.");
             if (clipping < ClipTolerance)
-                report?.Warn("surface-coverage-limited", LimitedWarning(label, garmentName, clipping));
+                report?.Limited("surface-coverage-limited", LimitedWarning(label, garmentName, clipping), -clipping);
+
+            // How deep the clothing lies in from a point of the garment; null where there is none.
+            float? Behind(int vertex)
+            {
+                if (fabric == null)
+                {
+                    fabric = new MeshSnapshot { worldVertices = basis.Select((p, g) => p + deltas[g]).ToArray(), triangles = triangles };
+                    fabric.CacheFaceNormals();
+                    fabricIndex = MeshSnapshot.BuildIndex(fabric);
+                }
+                var normal = body.worldNormals[vertex];
+                var hit = fabricIndex.Ray(body.worldVertices[vertex] + (bodyDelta != null ? bodyDelta[vertex] : Vector3.zero), -normal, BehindReach, true,
+                    SurfaceRules.Facing(fabric.FaceNormals, normal, Facing));
+                return hit.Found ? hit.Distance : (float?)null;
+            }
 
             Vector3 Pushed(int g) => new Vector3((float)push[3 * g], (float)push[3 * g + 1], (float)push[3 * g + 2]);
 

@@ -669,6 +669,7 @@ namespace Orbiters.ReFit.Editor.Tests
     {
         [Test] public void DrapeStopsWhenCancelled() => ReFitDeterministicTestRunner.Drape_StopsWhenCancelled();
         [Test] public void DrapeCoversBellyAndCarriesRingLocally() => ReFitDeterministicTestRunner.Drape_CoversBellyAndCarriesRingLocally();
+        [Test] public void LimitedCoverageWarnsOnlyWhenClipping() => ReFitSurfaceCoverageTests.CheckLimitedCoverageWarnsOnlyWhenClipping();
         [Test] public void EnclosedSkinOnlyInsideClosedParts() => ReFitDeterministicTestRunner.EnclosedSkin_OnlyInsideClosedParts();
         [Test] public void FaceNormalTinyTriangles() => ReFitDeterministicTestRunner.FaceNormal_TinyTrianglesKeepTheirDirection();
         [Test] public void BvhRefitMatchesRebuild() => ReFitDeterministicTestRunner.Bvh_RefitMatchesRebuild();

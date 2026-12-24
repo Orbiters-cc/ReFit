@@ -193,6 +193,7 @@ namespace Orbiters.ReFit.Editor
             // A caller's progress handler is not part of committing geometry.
             if (result.success)
             {
+                ReFitIssueReporter.ReportResidual(result.report);
                 try { ReFitBlendshapeHistory.Record(result.secondarySourceShapeNames); }
                 catch (Exception e) { result.report.Warn("recent-blendshapes", e.Message); }
                 try { progress?.Invoke(1f, "Done"); }

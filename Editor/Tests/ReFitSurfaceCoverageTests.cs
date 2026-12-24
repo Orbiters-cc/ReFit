@@ -22,7 +22,7 @@ namespace Orbiters.ReFit.Editor.Tests
 
         // The bounded correction aims for 10mm of room. Cloth it leaves closer than that but outside the body only fits
         // tighter than intended; only cloth left inside the surface it covers (or at it) is worth surface-coverage-limited.
-        private static void CheckLimitedCoverageWarnsOnlyWhenClipping()
+        internal static void CheckLimitedCoverageWarnsOnlyWhenClipping()
         {
             if (ReFitSurfaceCoverage.RisksClipping(.008f, .002f) || !ReFitSurfaceCoverage.RisksClipping(.022f, -.012f) ||
                 !ReFitSurfaceCoverage.RisksClipping(.0096f, .0004f) || ReFitSurfaceCoverage.RisksClipping(.0003f, -.003f))
@@ -45,11 +45,15 @@ namespace Orbiters.ReFit.Editor.Tests
             if (warning == null || !warning.text.StartsWith(expected, StringComparison.Ordinal))
                 throw new Exception($"Cloth left inside the garment it covers was not reported as '{expected}'. " + string.Join("\n", report.messages));
 
-            ReFitReport Flex(float far, out Vector3[] motion)
+            // Moved aside too, past the cloth's edge: beyond the cloth's plane, with no cloth under it.
+            if (Flex(.1f, out _, .4f).messages.Any(m => m.code == "surface-coverage-limited"))
+                throw new Exception("A garment with no cloth under it was reported as cloth inside it.");
+
+            ReFitReport Flex(float far, out Vector3[] motion, float aside = 0f)
             {
                 var messages = new ReFitReport();
                 motion = new Vector3[cloth.GroupCount];
-                coverage.Apply(body, Enumerable.Repeat(Vector3.forward * far, body.worldVertices.Length).ToArray(), motion, new Vector3[cloth.GroupCount], messages, "Flex");
+                coverage.Apply(body, Enumerable.Repeat(new Vector3(aside, 0f, far), body.worldVertices.Length).ToArray(), motion, new Vector3[cloth.GroupCount], messages, "Flex");
                 return messages;
             }
         }

@@ -31,6 +31,37 @@ namespace Orbiters.ReFit.Editor.Tests
             Assert.False(reporter.IsOwnLog(test, LogType.Error), "A test's deliberate failure.");
         }
 
+        // What a fit measured is in its report and in the note it ends with; one fit logged up to one a blendshape, and each
+        // was a report (production reports, 2026-12).
+        [Test]
+        public void MeasuredOutcomesAreNotReports()
+        {
+            var reporter = ReFitIssueReporter.Reporter;
+            const string stack = "UnityEngine.Debug:LogWarning (object)\nOrbiters.ReFit.ReFitReport:Add (Orbiters.ReFit.ReFitSeverity,string,string) (at Packages/orbiters.refit/Runtime/ReFitTypes.cs:306)";
+            foreach (string code in new[] { "surface-coverage-limited", "cloth-fit-limited", "proportions-mismatch", "proportions-unmeasured", "no-humanoid-rig", "armature-match-weak", "armature-match-none" })
+                Assert.False(reporter.IsOwnLog("[ReFit] " + code + ": 12.5mm", stack, LogType.Warning), code);
+            foreach (string message in new[] { "[ReFit] record-failed: x", "[ReFit] cloth-fit-limited-by-a-fault: x", "cloth-fit-limited: x", "[ReFit] refit-cancelled: x" })
+                Assert.True(reporter.IsOwnLog(message, stack, LogType.Warning), message);
+            Assert.True(reporter.IsOwnLog("[ReFit] cloth-fit-limited: x", stack, LogType.Error), "Only as the warning it is.");
+        }
+
+        [Test]
+        public void OnlyADeepResidualIsReportedOnceAFit()
+        {
+            var report = new ReFitReport();
+            Assert.IsNull(ReFitIssueReporter.Residual(report));
+            for (int shape = 0; shape < 10; shape++) report.Limited("surface-coverage-limited", "shape " + shape + ": clothing remains", .0205f);
+            report.Limited("surface-coverage-limited", "clear of it, but close", -.001f);
+            report.Warn("proportions-mismatch", "The avatars differ.");
+            Assert.IsNull(ReFitIssueReporter.Residual(report), "Under 40 mm");
+            report.Limited("cloth-fit-limited", "Jacket on Fox: 3 skin vertices", .0931f);
+            report.Limited("surface-coverage-limited", "Jacket on Fox", .04f);
+            string text = ReFitIssueReporter.Residual(report);
+            StringAssert.Contains("93.1 mm", text);
+            StringAssert.Contains("cloth-fit-limited, 12 of", text);
+            StringAssert.DoesNotContain("Jacket", text, "No name goes with it.");
+        }
+
         [Test]
         public void TheSwitchSaysWhatIsSent()
         {

@@ -10,6 +10,13 @@
   `ReFitSettingsPresets`, `ReFitClothingDetection`, `ReFitDeclip` and those fields of `ReFitSettings` no longer exist;
   `RefitJob.Tightness` and `RefitJob.FixClipping` of Orbiters Toolkit have no effect.
 
+## 0.8.5 — 2026-12-23
+
+- **Draping keeps only what helped.** Lifting fabric off the body could leave the deepest skin deeper through it than before the lift. Each stretch of fabric where that happens now stays as the fit left it, and the report says so.
+- **Fewer false warnings about clothing left inside the body.** The check ran before the draping that lifts such fabric out, and counted skin that had no fabric over or under it (below a hem, under a mane). The report now says what is left once the fit is finished.
+- Diagnostics: what a fit measured on your models is no longer sent as a report. One is still sent, once a fit, when it leaves 40 mm or more inside the body. Reports are sent from Warning up.
+- The **Dev Environment** switch says that it is for development only. Needs Orbiters Toolkit 0.5.31.
+
 ## 0.8.3 — 2026-12-14
 
 - A fit is no longer thrown away when the editor or another tool touches the avatar while ReFit works (bounds,

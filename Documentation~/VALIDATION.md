@@ -1,5 +1,43 @@
 # Validation Records
 
+## Unreleased: The Cloth Fit Is One Elastic Solve (revision 20)
+
+The drape's push and smooth passes, the cover over a larger body and their relaxations are replaced by one constrained elastic solve
+(DESIGN.md), for the rest fit and every shape. The old passes remain where the cloth fit is off, for shapes alone, and for clothing
+on its own body with nothing to cover. Regression suite, 38 cases, old path (`base3`) against `final` (9ef0556); `seen` are visible
+flaws at rest:
+
+| over the 38 cases | old | elastic |
+|---|---|---|
+| seenPoke (cm2 of skin through the fabric) | 4781 | 3652 |
+| seenCrease (cm) | 10036 | 2401 |
+| seenStretch (cm2) | 57948 | 28454 |
+| seenBare / seenShape | 16824 / 7336 | 6730 / 3747 |
+| restSpikes / restReversed | 7925 / 6039 | 2721 / 1877 |
+| rest3mm / restUnder3mm | 9039 / 8813 | 11919 / 11018 |
+| crouch3mm | 23793 | 26086 |
+| motionAdded / weightTears | 86260 / 877 | 98609 / 836 |
+
+Worse: `onesie` (rest3mm 854 to 1894, seenPoke 109 to 190: fabric in the folds between the breasts and under the mane, whose feather
+tips come through), `classy-chain` (rest 4279 to 6359, inside the neck fluff as authored), `hoodie` (crease 366 to 581, motionAdded
+24541 to 35903: it now covers the shoulders the old path left bare, with a crumple between neck and shoulder),
+`fishing-ultirex-shorts` (crease 393 to 513, the waistband at the thick tail), `fishing-ultinova-shorts` (crouch 570 to 865),
+`latex-corset` (restUnder3mm 468 to 724). Five cases run again gave the same metrics.
+
+Clock, 7 cases, two timed runs each way in one turn, faster run of each: onesie 15.1 to 7.3 s, fashion-ultipaw-vest 14.7 to 8.7,
+suit-vest 10.1 to 7.2, fishing-ultirex-shorts 7.5 to 5.6, comfy-sweater 2.3 to 2.0, comfy-tanktop 1.6 to 1.4, latex-catsuit 2.7 to
+2.7. Other programs took 16 to 45 % of the processor, over the harness's limit in all runs but one, so these are indications. The
+set-up runs on all cores: the processor time measured was up on most cases (onesie 8.8 to 16.1 s, sweater 3.0 to 5.0).
+
+Checks: 81 of 85 editor tests; the 4 failures need Unity's own runner (log scope). Of the deterministic suite 7 fail. Failing with the
+old path too: the inserted joint (0.0012, limit 0.001; old 0.04), the window run (log scope), the dense peaks (3.4 mm; old stopped
+earlier in the check). New or over a limit the old path met or touched: the jockstrap (one sample 16.7 mm inside, limit 10, old 8.0:
+in the fold between the thighs, looking as authored), the onesie at rest (1894 samples, limit 1250), FBX v1 and v2 (mean 0.0105, limit
+0.01; the old path failed both at their limits). No limit was changed.
+
+Tried and dropped: a ray straight out where no skin faces the fabric (no help to the chain, worse vest); stopping once most contacts
+are met (no effect); wrapping clothing around its own body first (no help to the dense peaks).
+
 ## 2026-11-03: Fix Clipping Without Spikes (unreleased)
 
 The 0.7.6 pass halved the clipping but added spikes (lone vertices of low-poly clothing sunk 10 to 16 mm, pushed out

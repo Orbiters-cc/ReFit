@@ -170,6 +170,7 @@ namespace Orbiters.ReFit.Editor
                 blendshapes.AddRange(activeShapes);
             }
             madeForAvatar = true;
+            settings.tightness = ReFitSettings.AsMade;
             shapesOpen = false;
             UpdateMode();
             InvalidateChecks();
@@ -465,6 +466,30 @@ namespace Orbiters.ReFit.Editor
             // Body shapes
             BuildShapes(card);
 
+            // Fit: how close it sits, where its mesh is fitted and not only given shapes.
+            if (madeFor != MadeFor.Target || !madeForAvatar)
+            {
+                var fitRow = SetupRow(card, "Fit");
+                var choices = new[] { Loose, ReFitSettings.AsMade, Snug };
+                Label caption = null;
+                var fit = new SegmentedControl(new[]
+                {
+                    new SegmentedControl.Option("Loose", null, "A little more room over the body than it was made with"),
+                    new SegmentedControl.Option("Balanced", null, "The room it was made with"),
+                    new SegmentedControl.Option("Snug", null, "Closer to the body than it was made")
+                }, index =>
+                {
+                    if (isExecuting) return;
+                    settings.tightness = choices[index];
+                    InvalidateChecks();
+                    caption.text = FitCaption();
+                });
+                fit.AddToClassList("refit-setup__control");
+                fit.SetIndex(Array.IndexOf(choices, settings.tightness));
+                fitRow.Add(fit);
+                caption = Text(card, FitCaption(), "refit-setup__caption");
+            }
+
             // Placed by hand: only where ReFit has a body to fit it from (another one, or the avatar it is placed on). Not
             // knowing what it was made for already fits it out of the body.
             var inputs = Current();
@@ -537,6 +562,12 @@ namespace Orbiters.ReFit.Editor
             if (string.IsNullOrEmpty(name)) return "Original base";
             return name.Length > 18 ? name.Substring(0, 17) + "…" : name;
         }
+
+        // The tightness of the Fit choices beside Balanced: My Avatar's.
+        private const float Loose = 0f, Snug = .9f;
+
+        private string FitCaption() => settings.tightness < ReFitSettings.AsMade ? "Sits a little farther off the body than it was made." :
+            settings.tightness > ReFitSettings.AsMade ? "Sits closer to the body than it was made, never through it." : "Keeps the room it was made with.";
 
         private string MadeForCaption()
         {

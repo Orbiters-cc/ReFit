@@ -63,7 +63,7 @@ namespace Orbiters.ReFit
             {
                 worst.Sort((a, b) => b.d.CompareTo(a.d));
                 var top = worst.GetRange(0, Mathf.Min(3, worst.Count));
-                var details = string.Join(", ", top.ConvertAll(w => $"{w.name} ({w.d * 100f:0.#}cm)"));
+                var details = string.Join(", ", top.ConvertAll(w => $"{w.name} ({report.Metres(w.d) * 100f:0.#}cm)"));
                 report.Warn("proportions-mismatch",
                     $"The avatars' proportions differ (score {score:0.###}, largest offsets: {details}). " +
                     "You can still proceed — if the meshes are similar but the bones were intentionally moved " +

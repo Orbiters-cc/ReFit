@@ -38,6 +38,7 @@ namespace Orbiters.ReFit.Editor
             var settings = new ReFitSettings { replaceArmature = false, prefixTransferredShapes = false, savePrefab = false };
             // A fit asks for the coverage itself; shapes added to a fit made with it keep it, read from the fit's own data.
             settings.coverDifferentBaseBody = job.Mode == RefitMode.Fit && job.CoverDifferentBaseBody;
+            settings.tightness = job.Tightness;
             settings.madeForAnotherBody = settings.coverDifferentBaseBody && job.MadeForAnotherBody;
             bool fit = job.Mode == RefitMode.Fit;
             return new ReFitRequest

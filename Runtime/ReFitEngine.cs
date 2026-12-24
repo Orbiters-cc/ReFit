@@ -1054,12 +1054,12 @@ namespace Orbiters.ReFit
             if (state.wantMesh)
             {
                 // Two bodies: the source laid onto the target gives each source point its counterpart. Two copies of one body
-                // are one body: each point is its own, and on it clothing is only fitted anew to cover it or
-                // over the shapes it shows, closed tubes alone never.
+                // are one body: each point is its own, and on it clothing is only fitted anew to cover it (closed tubes alone
+                // never), over the shapes it shows, or closer or looser than it was made.
                 same = state.sourceBody == laidOnto || SameSurface(state.sourceBody, laidOnto);
                 if (same)
                 {
-                    if (settings.coverDifferentBaseBody && Array.IndexOf(state.tubes.groups, false) >= 0 || shownMotion != null)
+                    if (settings.coverDifferentBaseBody && Array.IndexOf(state.tubes.groups, false) >= 0 || shownMotion != null || settings.tightness != ReFitSettings.AsMade)
                         state.registration = laid = ReFitBodyRegistration.OntoItself(state.sourceBody);
                 }
                 else
@@ -1075,19 +1075,19 @@ namespace Orbiters.ReFit
                         float most = 0f;
                         for (int v = 0; v < start.Length; v++) most = Mathf.Max(most, (start[v] - state.sourceBody.worldVertices[v]).magnitude);
                         if (after < before - RetargetGain)
-                            state.Report.Info("skeleton-retarget", $"The skeletons carry the source body onto the target (up to {most * 1000f:0} mm; " +
-                                $"{before * 1000f:0.0} mm from it on average before, {after * 1000f:0.0} mm after).");
+                            state.Report.Info("skeleton-retarget", $"The skeletons carry the source body onto the target (up to {state.Report.Metres(most) * 1000f:0} mm; " +
+                                $"{state.Report.Metres(before) * 1000f:0.0} mm from it on average before, {state.Report.Metres(after) * 1000f:0.0} mm after).");
                         else
                         {
-                            state.Report.Info("skeleton-retarget", $"The skeletons would not bring the bodies closer ({before * 1000f:0.0} mm apart on " +
-                                $"average, {after * 1000f:0.0} mm carried): laid onto each other from where they stand.");
+                            state.Report.Info("skeleton-retarget", $"The skeletons would not bring the bodies closer ({state.Report.Metres(before) * 1000f:0.0} mm apart on " +
+                                $"average, {state.Report.Metres(after) * 1000f:0.0} mm carried): laid onto each other from where they stand.");
                             start = null;
                         }
                     }
                     state.registration = laid = ReFitBodyRegistration.Build(state.sourceBody, state.sourceTriRegionMasks, laidOnto, laidIndex,
                         state.targetTriCrossMasks, state.cancellationToken, t => state.backgroundProgress = 0.2f + 0.1f * t, start);
-                    state.Report.Info("body-registration", $"The source body lies on the target within {state.registration.medianGap * 1000f:0.0} mm " +
-                        $"(95 % within {state.registration.p95Gap * 1000f:0.0} mm)" + (shownMotion != null ? ", the followed shapes it shows left out, then carried by them." : "."));
+                    state.Report.Info("body-registration", $"The source body lies on the target within {state.Report.Metres(state.registration.medianGap) * 1000f:0.0} mm " +
+                        $"(95 % within {state.Report.Metres(state.registration.p95Gap) * 1000f:0.0} mm)" + (shownMotion != null ? ", the followed shapes it shows left out, then carried by them." : "."));
                     state.Report.Info("registration-timing", state.registration.timing);
                 }
                 if (laid != null && shownMotion != null) state.registration = laid.Carried(laidOnto, laidIndex, shownMotion, targetBasis);
@@ -1146,7 +1146,7 @@ namespace Orbiters.ReFit
                 SetBackgroundProgress(state, 0.4f, "Draping the clothing over the body");
                 state.clothFit = new ReFitClothFit(asset, c.bindings, c.firstSnap, state.assetGroupRegions, state.cancellationToken)
                 {
-                    targetMasks = state.targetTriCrossMasks, legs = state.targetLegShares, resized = state.madeForAnother || state.assetReposed,
+                    targetMasks = state.targetTriCrossMasks, legs = state.targetLegShares, resized = state.madeForAnother || state.assetReposed, tightness = settings.tightness,
                 };
                 fit.primaryGroupDeltas = state.clothFit.Fit(c.firstSnap, state.sourceTriRegionMasks, state.registration, targetBasis, state.targetBvh,
                     state.targetTriRegions, c.falloff, state.Report, t => state.backgroundProgress = 0.4f + 0.08f * t);
@@ -1188,7 +1188,7 @@ namespace Orbiters.ReFit
             float under = AuthoredUnder(state.asset, c.bindings, c.firstSnap);
             // On one body the fit is only asked for to cover it: nothing coming through was meant.
             state.madeForAnother = state.settings.madeForAnotherBody || c.sameBody || under > MadeForAnotherShare;
-            state.Report.Info("cloth-fit-covered", $"{under * 100f:0.0} % of the clothing near the skin lay more than {MadeForAnotherDepth * 1000f:0} mm " +
+            state.Report.Info("cloth-fit-covered", $"{under * 100f:0.0} % of the clothing near the skin lay more than {state.Report.Metres(MadeForAnotherDepth) * 1000f:0} mm " +
                 "under the body it is fitted from: made for " + (state.madeForAnother ? "another body, it goes around this one first." : "it, the fit keeps it as made."));
         }
 
@@ -1290,7 +1290,7 @@ namespace Orbiters.ReFit
                 }
                 frame.deltas = null;
                 worker.Report.Info("frame-out-of-reach", $"'{shape.sourceName}' (frame at {frame.weight:0.#}) moves no skin within " +
-                                                         $"{frameReach * 100f:0} cm of the clothing: it stays as fitted.");
+                                                         $"{worker.Report.Metres(frameReach) * 100f:0} cm of the clothing: it stays as fitted.");
                 return;
             }
             frame.localDeltas = FindCachedTransferredLocalDeltas(worker.targetSpaceMetadata, shape.sourceName, vertexCount, frame.identity,

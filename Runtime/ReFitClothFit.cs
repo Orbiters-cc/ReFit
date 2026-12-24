@@ -203,8 +203,8 @@ namespace Orbiters.ReFit
             cancellation.ThrowIfCancellationRequested();
             float largest = 0f, total = 0f;
             for (int g = 0; g < groupCount; g++) { float m = (start[g] - authored[g]).magnitude; largest = Mathf.Max(largest, m); total += m; }
-            report?.Info("cloth-fit-motion", $"The skin under the clothing moves it by {total / Mathf.Max(1, groupCount) * 1000f:0.0} mm on average, " +
-                                             $"{largest * 1000f:0} mm at most.");
+            report?.Info("cloth-fit-motion", $"The skin under the clothing moves it by {report.Metres(total / Mathf.Max(1, groupCount)) * 1000f:0.0} mm on average, " +
+                                             $"{report.Metres(largest) * 1000f:0} mm at most.");
 
             // 2. Which target skin the fabric covers: where its counterpart on the source was under the authored fabric.
             var registered = MeshSnapshot.FromWorld(registration.registered, source.triangles, false);
@@ -326,6 +326,7 @@ namespace Orbiters.ReFit
             var candidates = SkinGaps(candidateList.ToArray(), counterpartPoint, counterpartNormal, sunk, authoredSurface, authoredIndex, 0f, grown, target, startSurface, startIndex);
             for (int c = 0; c < candidates.Length; c++)
                 if (grown != null && grown[candidates[c]]) counterpartPoint[candidates[c]] = target.worldVertices[candidates[c]] - At(motions, skinCover[c]);
+            if (!wrapping && !resting && tightness != ReFitSettings.AsMade) Tighten(target, targetIndex, falloff, motions);
             steps.Lap("elastic system");
             report?.Info("cloth-fit-timing", "Setting up the drape: " + steps);
             if (resting) return null;

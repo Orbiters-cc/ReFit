@@ -14,7 +14,7 @@ namespace Orbiters.ReFit.Editor
             var card = Box(content, "refit-card", "refit-motion");
             var heading = Box(card, "refit-result__heading");
             Text(heading, "Fits", "refit-section");
-            Text(card, "Keep this fit, then refit the piece again with other options to add another. In VRChat, the avatar's menu picks one.",
+            Text(card, "Keep this fit, then refit the piece again (looser, snugger…) to add another. In VRChat, the avatar's menu picks one.",
                 "refit-motion__caption");
             foreach (var item in motionItems)
             {

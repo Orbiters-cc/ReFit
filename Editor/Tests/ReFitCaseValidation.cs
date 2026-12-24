@@ -564,7 +564,7 @@ namespace Orbiters.ReFit.Editor.Tests
                     }
 
                     var links = FollowAtRest(fixture);
-                    foreach (string pose in new[] { "rest", "spread", "crouch" })
+                    foreach (string pose in new[] { "rest", "spread", "crouch", "bent" })
                     {
                         yield return null;
                         var restore = Pose(pose, fixture);
@@ -1094,8 +1094,9 @@ namespace Orbiters.ReFit.Editor.Tests
         }
 
         /// <summary>
-        /// Thighs turned out ("spread") or raised and turned out with bent knees ("crouch") on every copied rig: the bones
-        /// named like humanoid thighs and shins, each turned once, parents first.
+        /// Thighs turned out ("spread"), raised and turned out with bent knees ("crouch"), or half raised with half-bent knees and
+        /// the forearms brought forward ("bent"), on every copied rig: the bones named like humanoid thighs, shins and forearms,
+        /// each turned once, parents first.
         /// </summary>
         internal static Dictionary<Transform, Quaternion> Pose(string pose, Fixture fixture)
         {
@@ -1109,10 +1110,13 @@ namespace Orbiters.ReFit.Editor.Tests
                     if (!visited.Add(t) || !BoneNames.TryInferHumanoid(t.name, out var bone)) continue;
                     bool thigh = bone == HumanBodyBones.LeftUpperLeg || bone == HumanBodyBones.RightUpperLeg;
                     bool shin = bone == HumanBodyBones.LeftLowerLeg || bone == HumanBodyBones.RightLowerLeg;
-                    if (!thigh && !(shin && pose == "crouch")) continue;
+                    bool forearm = pose == "bent" && (bone == HumanBodyBones.LeftLowerArm || bone == HumanBodyBones.RightLowerArm);
+                    if (!thigh && !forearm && !(shin && pose != "spread")) continue;
                     restore[t] = t.localRotation;
                     float side = Mathf.Sign(Vector3.Dot(t.position - root.position, root.right));
-                    if (thigh)
+                    if (forearm) t.rotation = Quaternion.AngleAxis(-side * 90f, root.up) * t.rotation;
+                    else if (pose == "bent") t.rotation = Quaternion.AngleAxis(thigh ? -37f : 50f, root.right) * t.rotation;
+                    else if (thigh)
                     {
                         var rotation = Quaternion.AngleAxis(side * (pose == "spread" ? 35f : 25f), root.forward);
                         if (pose == "crouch") rotation = rotation * Quaternion.AngleAxis(-75f, root.right);

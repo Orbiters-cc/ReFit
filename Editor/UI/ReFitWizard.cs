@@ -335,6 +335,7 @@ namespace Orbiters.ReFit.Editor
             madeFor = MadeFor.Target;
             blendshapes.Clear(); activeShapes.Clear();
             mode = ReFitMode.Blendshape;
+            settings.tightness = ReFitSettings.AsMade;
             madeForAvatar = true; refitOutfit = true; outfitResults.Clear();
             ClearMotion();
             validateReport = null; validateKey = null; lastResult = null;

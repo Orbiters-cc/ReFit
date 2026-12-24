@@ -282,9 +282,9 @@ namespace Orbiters.ReFit
             });
             for (int g = 0; g < deltas.Length; g++) max = Mathf.Max(max, (deltas[g] - original[g]).magnitude);
             report?.Info("surface-coverage", $"{label}: {supports.Count + vertexSupports.Count} supports on {garmentName}, {corrected} of them pushing, maximum coverage " +
-                $"correction {max * 1000:F3}mm, last support residual {residual * 1000:F3}mm short of the targeted clearance. Support residual is not a full mesh-intersection test.");
+                $"correction {report.Metres(max) * 1000:F3}mm, last support residual {report.Metres(residual) * 1000:F3}mm short of the targeted clearance. Support residual is not a full mesh-intersection test.");
             if (clipping < ClipTolerance)
-                report?.Limited("surface-coverage-limited", LimitedWarning(label, garmentName, clipping), -clipping);
+                report?.Limited("surface-coverage-limited", LimitedWarning(label, garmentName, report.Metres(clipping)), -clipping);
 
             // How deep the clothing lies in from a point of the garment; null where there is none.
             float? Behind(int vertex)
@@ -350,7 +350,7 @@ namespace Orbiters.ReFit
         /// </summary>
         internal static bool RisksClipping(float shortfall, float clearance) => shortfall > ShortTolerance && clearance < ClipTolerance;
 
-        /// <param name="clearance">The support most at risk: its signed distance out of <paramref name="surface"/>.</param>
+        /// <param name="clearance">The support most at risk: its signed distance out of <paramref name="surface"/>, on the avatar.</param>
         internal static string LimitedWarning(string label, string surface, float clearance) => clearance < 0
             ? $"{label}: clothing remains {-clearance * 1000:F2}mm under {surface} after the bounded correction. Inspect the garment at individual and combined shape weights."
             : $"{label}: clothing remains only {clearance * 1000:F2}mm from {surface} after the bounded correction and may clip. Inspect the garment at individual and combined shape weights.";

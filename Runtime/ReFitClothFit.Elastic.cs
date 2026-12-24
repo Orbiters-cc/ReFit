@@ -70,6 +70,10 @@ namespace Orbiters.ReFit
         // than LowPart is covered. How far off its side of a part lying over it the fabric is looked for.
         // One the skin of the source's own trunk lies on over more than PlateArea (a chest plate with feathers at its rim) is body.
         private const float KnownShare = .5f, LowPart = .015f, LowIsland = .03f, LowCovered = .016f, LowWide = .005f, TipArea = 2e-4f, PlateArea = .01f, OverReach = .05f;
+        // At tightness 1 the fabric gives up this share of the room it has over its least, TightMost of it at most; at 0 it takes
+        // LooseMore. The change of room is evened out over this many neighbours, so hems and folds keep their shape.
+        private const float TightShare = .85f, TightMost = .02f, LooseMore = .008f;
+        private const int RoomPasses = 12;
         // Fabric lying on other fabric of the clothing within this moves with it.
         private const float TieReach = .012f;
         // Resized clothing covers the skin that came through it farther than this along the fabric from its hems.
@@ -77,6 +81,8 @@ namespace Orbiters.ReFit
 
         /// <summary>The clothing was made for another body and resized onto the source: skin through it there is covered too.</summary>
         public bool resized;
+        /// <summary>How close the clothing sits: <see cref="ReFitSettings.tightness"/>.</summary>
+        public float tightness = ReFitSettings.AsMade;
         /// <summary>The target's triangle region masks: fabric of one limb is not held out by another.</summary>
         public int[] targetMasks;
         /// <summary>Per target vertex, how much of its skinning is the legs', or null: resized clothing keeps more room there.</summary>
@@ -101,6 +107,8 @@ namespace Orbiters.ReFit
             public float area;
             // The least gap over the skin: its room, or less where it was made closer; what the clothing as made lacks of it.
             public float gap, lack;
+            // The room it was made with (as resized onto the source).
+            public float made;
             // How much of that skin's skinning on the target is the legs', and the most room it may ask for.
             public float leg, room;
             // The motion of the skin it was made over, and how far that skin lies from the target's.
@@ -331,7 +339,43 @@ namespace Orbiters.ReFit
                 float gap = p.gap, least = LeastRoom(p.leg, p.room);
                 p.gap = resized ? Mathf.Clamp(gap, least, Mathf.Max(least, MaxClearance)) : Mathf.Min(gap, MaxClearance);
                 p.lack = Mathf.Max(0f, p.gap - gap);
+                p.made = gap;
             }
+        }
+
+        // The clothing sits closer or looser than it was made: the motion asked of it takes it in or out along the way out of its skin,
+        // the more the more room it has to give, so what lay over other fabric still does; what is over no skin goes with the
+        // fabric around it. Made closer, it may also come nearer the skin than it was.
+        private void Tighten(MeshSnapshot target, MeshBvh targetIndex, float[] falloff, Vector3[] wish)
+        {
+            float closer = Mathf.Max(0f, (tightness - ReFitSettings.AsMade) / (1f - ReFitSettings.AsMade));
+            float looser = Mathf.Max(0f, (ReFitSettings.AsMade - tightness) / ReFitSettings.AsMade);
+            var change = new Vector3[groupCount];
+            var known = new bool[groupCount];
+            Parallel.For(0, points.Length, i =>
+            {
+                ref var p = ref points[i];
+                float least = Mathf.Min(p.gap, resized ? LeastRoom(p.leg, p.room) : MinClearance);
+                if (p.a == p.b)
+                {
+                    float room = Mathf.Max(0f, p.made - p.gap);
+                    float more = looser * LooseMore - closer * TightMost * (1f - Mathf.Exp(-TightShare * room / TightMost));
+                    if (more > 0f)
+                    {
+                        // Between two limbs, or in a fold, no farther than its share of the way across.
+                        var across = targetIndex.Ray(p.at + p.outward * .0005f, p.outward, CoverReach, true, SurfaceRules.Facing(target.FaceNormals, -p.outward, .1f));
+                        if (across.Found) more = Mathf.Min(more, Mathf.Max(0f, across.Distance * BetweenShare - p.made));
+                    }
+                    change[p.a] = p.outward * (more * (falloff != null ? falloff[p.a] : 1f));
+                    known[p.a] = true;
+                }
+                p.gap = Mathf.Lerp(p.gap, least, closer);
+                p.lack = Mathf.Max(0f, p.gap - p.made);
+            });
+            DeltaField.FillInvalid(change, known, adjacency, groupCount);
+            DeltaField.Smooth(change, graph, RoomPasses, 1f);
+            for (int g = 0; g < groupCount; g++) wish[g] += change[g];
+            MoveAsOne(authored, wish);
         }
 
         // The least room resized clothing keeps over skin this much the legs'.
@@ -653,7 +697,7 @@ namespace Orbiters.ReFit
             var result = Motions();
             MoveAsOne(basis, result);
             progress?.Invoke(1f);
-            report?.Info("cloth-fit-drape", $"Draped {label}: the skin came {deepest * 1000f:0.0} mm through at most, {worst * 1000f:0.0} mm after {round} rounds with " +
+            report?.Info("cloth-fit-drape", $"Draped {label}: the skin came {report.Metres(deepest) * 1000f:0.0} mm through at most, {report.Metres(worst) * 1000f:0.0} mm after {round} rounds with " +
                                             $"{contacts.Count} contacts ({iterations} iterations: solving {solveMs} ms, contacts {queryMs} ms; {groupCount} fabric points, {candidates.Length} skin points).");
             return result;
 
@@ -838,7 +882,7 @@ namespace Orbiters.ReFit
             int count = depth.Count(d => d > Through);
             if (count == 0) return;
             float deepest = depth.Max();
-            report.Limited("cloth-fit-limited", $"{label}: {count} skin vertices still show through the clothing, up to {deepest * 1000f:F1}mm. " +
+            report.Limited("cloth-fit-limited", $"{label}: {count} skin vertices still show through the clothing, up to {report.Metres(deepest) * 1000f:F1}mm. " +
                                                 "Inspect the garment at individual and combined shape weights.", deepest);
         }
 

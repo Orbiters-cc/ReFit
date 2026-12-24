@@ -59,6 +59,8 @@ namespace Orbiters.ReFit
         public bool sourceIsTarget;
         /// <summary>Name-based map of staged asset bones to staged source bones (standalone assets only; values may be null).</summary>
         public Dictionary<Transform, Transform> assetBoneToSource = new Dictionary<Transform, Transform>();
+        /// <summary>Uniform scale of the whole stage: what brings the target body to a person's size (<see cref="PoseNormalizer.PersonLength"/>).</summary>
+        public float size = 1f;
         /// <summary>Uniform scale applied to the source side so it matches the target size.</summary>
         public float appliedScale = 1f;
         /// <summary>Always false: ReFit preserves authored pose during staging. Kept for diagnostics compatibility.</summary>
@@ -111,6 +113,7 @@ namespace Orbiters.ReFit
                     ? stage.sourceHumanMap
                     : HumanoidBoneMapper.GetHumanoidMap(stage.targetRoot, report, stage.targetExcludedAssetRoot);
 
+                ScaleToPerson(stage, report);
                 if (!stage.sourceIsTarget) ScaleAndAlign(stage, report);
 
                 stage.wornBodyShapes = request.wornBodyShapes;
@@ -697,7 +700,12 @@ namespace Orbiters.ReFit
                 var path = ReFitUtility.IndexPath(original, request.sourceAvatar.transform);
                 return ReFitUtility.ResolvePath(stage.sourceRoot.transform, path);
             }
-            return original;
+            // A bone of neither: a stand-in where it is, for the stage may be scaled.
+            var standIn = new GameObject(original.name) { hideFlags = HideFlags.HideAndDontSave }.transform;
+            standIn.SetPositionAndRotation(original.position, original.rotation);
+            standIn.localScale = original.lossyScale;
+            standIn.SetParent(stage.stagingRoot.transform, true);
+            return standIn;
         }
 
         /// <summary>
@@ -742,6 +750,28 @@ namespace Orbiters.ReFit
         // ------------------------------------------------------------------
         // Scale & alignment
         // ------------------------------------------------------------------
+
+        /// <summary>
+        /// The size every body is fitted at: from hips to head and down a leg to the foot, or the height of a body without these
+        /// bones. The lengths of the fit (how far skin is looked for, the room kept over it, the reach of a push) are those of such
+        /// a body, so avatars of any size are fitted alike.
+        /// </summary>
+        internal const float PersonLength = 1.5f, PersonHeight = 2.1f;
+
+        private static void ScaleToPerson(NormalizedStage stage, ReFitReport report)
+        {
+            var map = stage.targetHumanMap;
+            float length = MeasureTorso(map) + MeasureLeg(map), person = PersonLength;
+            if (float.IsNaN(length))
+            {
+                length = BakedWorldBounds(stage.targetBody)?.size.y ?? 0f;
+                person = PersonHeight;
+            }
+            if (length <= 1e-5f) { report.Warn("size-unmeasured", "Could not measure the target: fitted at its own size."); return; }
+            stage.size = report.size = person / length;
+            stage.stagingRoot.transform.localScale = Vector3.one * stage.size;
+            report.Info("fit-size", $"Fitted at x{stage.size:0.###} of the target's size, that of a person.");
+        }
 
         private static void ScaleAndAlign(NormalizedStage stage, ReFitReport report)
         {
@@ -893,7 +923,14 @@ namespace Orbiters.ReFit
         {
             if (TryGet(map, HumanBodyBones.Hips, out var hips) && TryGet(map, HumanBodyBones.Head, out var head))
                 return Vector3.Distance(hips.position, head.position);
-            return -1f;
+            return float.NaN;
+        }
+
+        private static float MeasureLeg(Dictionary<HumanBodyBones, Transform> map)
+        {
+            if (TryGet(map, HumanBodyBones.LeftUpperLeg, out var hip) && TryGet(map, HumanBodyBones.LeftLowerLeg, out var knee) && TryGet(map, HumanBodyBones.LeftFoot, out var foot))
+                return Vector3.Distance(hip.position, knee.position) + Vector3.Distance(knee.position, foot.position);
+            return float.NaN;
         }
 
         private static float MeasureArmspan(Dictionary<HumanBodyBones, Transform> map)
@@ -1046,7 +1083,7 @@ namespace Orbiters.ReFit
                         assetTransforms[i].localRotation = originalRotations[i];
                     }
                     applied = 0;
-                    report.Info("source-pose-preserved", $"Kept the asset's scene pose: source-joint snapping worsened mean/P95 surface distance from {before.x:F4}/{before.y:F4}m to {after.x:F4}/{after.y:F4}m.");
+                    report.Info("source-pose-preserved", $"Kept the asset's scene pose: source-joint snapping worsened mean/P95 surface distance from {report.Metres(before.x):F4}/{report.Metres(before.y):F4}m to {report.Metres(after.x):F4}/{report.Metres(after.y):F4}m.");
                 }
                 else stage.assetReposed = MeanDistance(beforePose, afterPose) > ReposedBy;
             }

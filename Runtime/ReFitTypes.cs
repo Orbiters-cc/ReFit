@@ -15,13 +15,22 @@ namespace Orbiters.ReFit
         MeshAndBlendshape
     }
 
-    /// <summary>Tuning options for a re-fit operation. Defaults are sensible for ~1.5m humanoid avatars (units: meters).</summary>
+    /// <summary>
+    /// Tuning options for a re-fit operation. Lengths are metres on a body of a person's size: every body is fitted at that size
+    /// (<see cref="PoseNormalizer.PersonLength"/>), so they stand for the same part of a small avatar as of a tall one.
+    /// </summary>
     [Serializable]
     public class ReFitSettings
     {
         public const int DefaultTransferredBlendshapeSmoothingIterations = 0;
         public const float DefaultTransferredBlendshapeSmoothingStrength = 0f;
 
+        /// <summary>
+        /// How close refitted clothing sits (0..1): at .5 it keeps the room over the skin it was made with, towards 1 it gives up
+        /// part of that room (never the least one), towards 0 it takes a little more. Shapes added to clothing keep its room.
+        /// </summary>
+        [Range(0f, 1f)] public float tightness = AsMade;
+        public const float AsMade = .5f;
         /// <summary>Asset vertices farther than this from the body surface are not deformed at all.</summary>
         public float maxProjectionDistance = 0.25f;
         /// <summary>Asset vertices closer than this to the body surface get the full deformation; between this and <see cref="maxProjectionDistance"/> the deformation fades out smoothly.</summary>
@@ -163,7 +172,7 @@ namespace Orbiters.ReFit
         public string code;
         /// <summary>Human readable explanation.</summary>
         public string text;
-        /// <summary>For a measured outcome: how deep some clothing is still inside what it covers, in metres; 0 otherwise.</summary>
+        /// <summary>For a measured outcome: how deep some clothing is still inside what it covers, in metres on a body of a person's size; 0 otherwise.</summary>
         public float inside;
         public override string ToString() => $"[{severity}] {code}: {text}";
     }
@@ -174,6 +183,11 @@ namespace Orbiters.ReFit
         public readonly List<ReFitMessage> messages = new List<ReFitMessage>();
         /// <summary>Normalized landmark mismatch between source and target (0 = identical proportions). NaN when not evaluated.</summary>
         public float proportionScore = float.NaN;
+        /// <summary>How much larger the bodies were fitted than they are (<see cref="NormalizedStage.size"/>).</summary>
+        internal float size = 1f;
+
+        /// <summary>A length of the fit as it is on the avatar.</summary>
+        internal float Metres(float fitted) => fitted / size;
 
         public bool HasErrors
         {
@@ -186,7 +200,7 @@ namespace Orbiters.ReFit
 
         public void Info(string code, string text) => Add(ReFitSeverity.Info, code, text);
         public void Warn(string code, string text) => Add(ReFitSeverity.Warning, code, text);
-        /// <summary>A measured outcome: clothing the fit left <paramref name="inside"/> metres deep in what it covers.</summary>
+        /// <summary>A measured outcome: clothing the fit left this deep (<see cref="ReFitMessage.inside"/>) in what it covers.</summary>
         public void Limited(string code, string text, float inside)
         {
             Warn(code, text);

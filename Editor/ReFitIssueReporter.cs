@@ -46,7 +46,7 @@ namespace Orbiters.ReFit.Editor
             return false;
         }
 
-        /// <summary>How deep in the body clothing must be left for the fit to be ReFit's to look at, in metres.</summary>
+        /// <summary>How deep in the body clothing must be left for the fit to be ReFit's to look at, in metres on a body of a person's size.</summary>
         internal const float ReportedResidual = .04f;
 
         /// <summary>

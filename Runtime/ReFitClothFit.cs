@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
+using Unity.Burst;
 using Orbiters.Toolkit.Meshes;
 
 namespace Orbiters.ReFit
@@ -154,8 +155,12 @@ namespace Orbiters.ReFit
             if (!wrapping)
             {
                 var sourceCovered = new bool[source.worldVertices.Length];
-                Parallel.For(0, sourceCovered.Length, v =>
-                    sourceCovered[v] = Covered(source.worldVertices[v], source.worldNormals[v], authoredSurface, authoredIndex));
+                using (var pin = authoredIndex.PinScope())
+                {
+                    var rays = new CoverageRays(pin.View, authoredSurface);
+                    Parallel.For(0, sourceCovered.Length, v =>
+                        sourceCovered[v] = rays.Covered(source.worldVertices[v], source.worldNormals[v]));
+                }
                 skin = BodyPoints.FromSource(source, sourceTriangleMasks, registration, sourceCovered);
                 Samples(authored, skin, sourceIndex, out samples, out weights);
                 Parallel.For(0, groupCount, g =>
@@ -180,7 +185,7 @@ namespace Orbiters.ReFit
             // 2. Which target skin the fabric covers: where its counterpart on the source was under the authored fabric.
             var registered = MeshSnapshot.FromWorld(registration.registered, source.triangles, false);
             registered.hiddenTriangles = source.hiddenTriangles;
-            var registeredIndex = MeshSnapshot.BuildIndex(registered);
+            var registeredIndex = wrapping ? sourceIndex : MeshSnapshot.BuildIndex(registered);
             int targetCount = target.worldVertices.Length;
             var covered = new bool[targetCount];
             var unmatched = new bool[targetCount];
@@ -198,6 +203,8 @@ namespace Orbiters.ReFit
             var hidden = target.HiddenVertices();
             var main = target.MainSurface();
             var enclosed = Enclosed(target, targetIndex);
+            using var authoredPin = authoredIndex.PinScope();
+            var authoredRays = new CoverageRays(authoredPin.View, authoredSurface);
             Parallel.For(0, targetCount, t =>
             {
                 if (hidden != null && hidden[t]) return;
@@ -218,7 +225,7 @@ namespace Orbiters.ReFit
                 if (!counterpart.Found) { unmatched[t] = true; return; }
                 var sp = source.BaryPoint(counterpart.TriangleOrNone, counterpart.Bary);
                 var sn = source.BaryNormal(counterpart.TriangleOrNone, counterpart.Bary);
-                covered[t] = Covered(sp, sn, authoredSurface, authoredIndex);
+                covered[t] = authoredRays.Covered(sp, sn);
                 if (!covered[t] && wrapping) covered[t] = sunk[t] = Sunk(sp, sn, authoredSurface, authoredIndex, hem);
                 beside[t] = covered[t] || !resized && main[t];
                 counterpartPoint[t] = sp;
@@ -246,8 +253,10 @@ namespace Orbiters.ReFit
             Parallel.For(0, targetCount, t => under[t] = (covered[t] || raised != null && grown[t]) && (hidden == null || !hidden[t]) && startIndex.ClosestPoint(target.worldVertices[t], GrownReach).Found);
             if (raised != null)
             {
+                using var startPin = startIndex.PinScope();
+                var startRays = new CoverageRays(startPin.View, startSurface);
                 Parallel.For(0, targetCount, t => grown[t] = grown[t] && under[t] &&
-                    (Covered(target.worldVertices[t], target.worldNormals[t], startSurface, startIndex) ||
+                    (startRays.Covered(target.worldVertices[t], target.worldNormals[t]) ||
                      Sunk(target.worldVertices[t], target.worldNormals[t], startSurface, startIndex, hem)));
                 for (int t = 0; t < targetCount; t++) { covered[t] |= grown[t]; beside[t] |= grown[t]; }
             }
@@ -296,11 +305,13 @@ namespace Orbiters.ReFit
             shapeCovered = new bool[count];
             var hidden = target.HiddenVertices();
             var near = new bool[count];
+            using var shapePin = index.PinScope();
+            var shapeRays = new CoverageRays(shapePin.View, surface);
             Parallel.For(0, count, t =>
             {
                 if (hidden != null && hidden[t]) return;
                 var p = target.worldVertices[t];
-                shapeCovered[t] = Covered(p, target.worldNormals[t], surface, index);
+                shapeCovered[t] = shapeRays.Covered(p, target.worldNormals[t]);
                 near[t] = shapeCovered[t] && index.ClosestPoint(p, CoverReach).Found;
             });
             var candidates = new List<int>();
@@ -357,22 +368,54 @@ namespace Orbiters.ReFit
         /// two of four rays tilted around it (skin in a fold of the body, where the fabric bridges the fold). Skin past a hem
         /// is not under it, however close.
         /// </summary>
-        private static bool Covered(Vector3 point, Vector3 up, MeshSnapshot fabric, MeshBvh index)
+        [BurstCompile]
+        private readonly unsafe struct CoverageRays
         {
-            var facing = SurfaceRules.Facing(fabric.FaceNormals, up, Facing);
-            var origin = point + up * .0005f;
-            if (index.Ray(origin, up, CoverReach, true, facing).Found) return true;
-            var side = MeshSnapshot.Unit(Vector3.Cross(up, Mathf.Abs(up.y) < .9f ? Vector3.up : Vector3.right));
-            var other = Vector3.Cross(up, side);
-            float c = Mathf.Cos(RayTilt), s = Mathf.Sin(RayTilt);
-            var straight = up * c;
-            int hits = 0;
-            for (int k = 0; k < 4; k++)
+            private readonly BvhView tree;
+            private readonly Vector3[] normals;
+            private readonly float cosine, sine;
+            private readonly bool compiled;
+
+            // The caller keeps the index pinned until its workers have joined.
+            public CoverageRays(BvhView tree, MeshSnapshot surface)
             {
-                var around = k == 0 ? side : k == 1 ? -side : k == 2 ? other : -other;
-                if (index.Ray(origin, straight + around * s, CoverReach, true, facing).Found && ++hits >= 2) return true;
+                this.tree = tree;
+                normals = surface.FaceNormals;
+                cosine = Mathf.Cos(RayTilt);
+                sine = Mathf.Sin(RayTilt);
+                compiled = MeshBvh.QueriesCompiled;
             }
-            return false;
+
+            public bool Covered(Vector3 point, Vector3 up)
+            {
+                fixed (Vector3* faces = normals)
+                    return (compiled ? CoveredCompiled(tree, faces, point, up, cosine, sine)
+                                     : Test(tree, faces, point, up, cosine, sine)) != 0;
+            }
+
+            [BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard, CompileSynchronously = true)]
+            private static int CoveredCompiled(in BvhView tree, Vector3* faces, in Vector3 point, in Vector3 up, float c, float s) =>
+                Test(tree, faces, point, up, c, s);
+
+            private static int Test(in BvhView tree, Vector3* faces, Vector3 point, Vector3 up, float c, float s)
+            {
+                var filter = new ContactSearch.Filter { faces = faces, direction = up, minimum = Facing };
+                var origin = point + up * .0005f;
+                BvhKernels.Raycast(tree, origin, ReFitSolverMath.Normalized(up), CoverReach, true, true, ref filter, out var hit);
+                if (hit.Triangle >= 0) return 1;
+                var side = ReFitSolverMath.Unit(ReFitSolverMath.Cross(up, Mathf.Abs(up.y) < .9f ? Vector3.up : Vector3.right));
+                var other = ReFitSolverMath.Cross(up, side);
+                var straight = up * c;
+                int hits = 0;
+                for (int k = 0; k < 4; k++)
+                {
+                    if (hits + 4 - k < 2) break;
+                    var around = k == 0 ? side : k == 1 ? -side : k == 2 ? other : -other;
+                    BvhKernels.Raycast(tree, origin, ReFitSolverMath.Normalized(straight + around * s), CoverReach, true, true, ref filter, out hit);
+                    if (hit.Triangle >= 0 && ++hits >= 2) return 1;
+                }
+                return 0;
+            }
         }
 
         // ------------------------------------------------------------------

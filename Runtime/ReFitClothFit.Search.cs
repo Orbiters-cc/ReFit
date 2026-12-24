@@ -81,7 +81,7 @@ namespace Orbiters.ReFit
                 }
             }
 
-            private struct Filter : ITriangleFilter
+            public struct Filter : ITriangleFilter
             {
                 public Vector3* faces;
                 public Vector3 direction;

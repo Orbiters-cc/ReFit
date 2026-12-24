@@ -188,12 +188,11 @@ back).
 **Normals and tangents.** The refit and each shape turn the clothing's authored normals and tangents with the surface
 (`SurfaceDeltas`): per vertex, the rotation from the position-welded smooth normal before the frame to the one after it,
 a stacked frame first turning the authored normal by what lies under it. Hard edges, custom normals and normal-mapped
-tangents keep their look, and a vertex whose welded normal does not change gets no delta, so shapes stay sparse. Until
+tangents keep their look, and a vertex whose welded normal does not change gets no delta, so shapes stay sparse. Baking the pose
+(`BakeCurrentSkinPoseAsDefault`) does the same: bones brought to another body's joints move apart as well as turn, which slopes the
+fabric between them, and skinned normals only turn with the bones (a hoodie's shoulders looked cut open in 0.8.5 and before). Until
 0.7.3 every normal became the welded smooth normal at full weight (hard edges rounded, a normal delta on every vertex of
 a shape given to clothing alone) and tangents were left as authored.
-
-On the replayed outfits it runs in 5 to 15 s with their shapes, with up to nine times fewer spikes and no torn panels
-with all shapes on (see VALIDATION.md).
 
 With the different-base coverage asked for, clothing made for another body than the source (resized onto it by My Avatar
 or by hand) is told apart from clothing made for it: more than 10 % of the clothing within 10 cm of the source skin lay

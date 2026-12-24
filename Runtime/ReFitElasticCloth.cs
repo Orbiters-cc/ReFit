@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Unity.Burst;
 using UnityEngine;
+using Unity.Mathematics;
 
 namespace Orbiters.ReFit
 {
@@ -245,34 +246,22 @@ namespace Orbiters.ReFit
         // output = A input; l: room for a vector.
         private static void Multiply(Terms* s, double* input, double* output, double* l)
         {
-            int n = s->count;
-            Laplacian(s, input, l);
-            // output = L (bend M^-1 l + stretch input) + trust input
-            for (int g = 0; g < n; g++)
-            {
-                double w = s->bending[g];
-                int k = 3 * g;
-                l[k] = w * l[k] + s->stretch * input[k];
-                l[k + 1] = w * l[k + 1] + s->stretch * input[k + 1];
-                l[k + 2] = w * l[k + 2] + s->stretch * input[k + 2];
-            }
-            Laplacian(s, l, output);
-            for (int g = 0; g < n; g++)
-            {
-                int k = 3 * g;
-                double a = s->trust[g];
-                output[k] += a * input[k]; output[k + 1] += a * input[k + 1]; output[k + 2] += a * input[k + 2];
-            }
+            // Fold the diagonal terms into the two stencil traversals. Each row accumulates
+            // three coordinates together, always in its original neighbour order.
+            var v = (double3*)input;
+            var temp = (double3*)l;
+            var result = (double3*)output;
+            for (int g = 0; g < s->count; g++)
+                temp[g] = s->bending[g] * Laplacian(s, v, g) + s->stretch * v[g];
+            for (int g = 0; g < s->count; g++)
+                result[g] = Laplacian(s, temp, g) + s->trust[g] * v[g];
             for (int i = 0; i < s->tieCount; i++)
             {
                 var t = s->ties[i];
                 double x = t.bary.x, y = t.bary.y, z = t.bary.z, w = t.strength;
-                for (int k = 0; k < 3; k++)
-                {
-                    double apart = w * (input[3 * t.group + k] - x * input[3 * t.a + k] - y * input[3 * t.b + k] - z * input[3 * t.c + k]);
-                    output[3 * t.group + k] += apart;
-                    output[3 * t.a + k] -= apart * x; output[3 * t.b + k] -= apart * y; output[3 * t.c + k] -= apart * z;
-                }
+                double3 apart = w * (v[t.group] - x * v[t.a] - y * v[t.b] - z * v[t.c]);
+                result[t.group] += apart;
+                result[t.a] -= apart * x; result[t.b] -= apart * y; result[t.c] -= apart * z;
             }
             for (int i = 0; i < s->contactCount; i++)
             {
@@ -289,21 +278,12 @@ namespace Orbiters.ReFit
             }
         }
 
-        private static void Laplacian(Terms* s, double* input, double* output)
+        private static double3 Laplacian(Terms* s, double3* input, int g)
         {
-            for (int g = 0; g < s->count; g++)
-            {
-                double x = 0, y = 0, z = 0;
-                for (int e = s->start[g]; e < s->start[g + 1]; e++)
-                {
-                    double w = s->edge[e];
-                    double* o = input + 3 * s->next[e];
-                    x += w * o[0]; y += w * o[1]; z += w * o[2];
-                }
-                double t = s->total[g];
-                int k = 3 * g;
-                output[k] = t * input[k] - x; output[k + 1] = t * input[k + 1] - y; output[k + 2] = t * input[k + 2] - z;
-            }
+            double3 sum = default;
+            int first = s->start[g], end = s->start[g + 1];
+            for (int e = first; e < end; e++) sum += s->edge[e] * input[s->next[e]];
+            return s->total[g] * input[g] - sum;
         }
 
         // A symmetric positive 3x3 block (xx, xy, xz, yy, yz, zz) by its inverse.

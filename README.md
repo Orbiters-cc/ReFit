@@ -4,7 +4,12 @@
 
 - **One fit, an elastic one.** Clothing is fitted as one elastic surface held over the skin it covered, from coarse to fine:
   far fewer creases, spikes and stretched panels, less bare skin, and most pieces are fitted faster. Tufts, feathers and
-  horns lie wholly over the fabric or wholly under it, as the clothing was made.
+  horns lie wholly over the fabric or wholly under it, as the clothing was made, and the short tips of fur that stuck through
+  a shirt here and there are covered.
+- **Layers and body shapes.** A jacket gives way over the shirt under it as cloth does, without wings at the armholes or torn
+  straps, and a body shape no longer pushes a narrow muscle through the fabric.
+- **The report says what is left**: how far skin still shows through the finished fit, and through each shape
+  (`cloth-fit-limited`, in place of `drape-limited`).
 - **The settings of the passes it replaces are gone**: Fit (Loose, Balanced, Snug) and its tightness, Clearance, Fix clipping,
   Offset mode, Garment type and the refit's own smoothing. Clothing keeps the room it had as it was made. For callers:
   `ReFitSettingsPresets`, `ReFitClothingDetection`, `ReFitDeclip` and those fields of `ReFitSettings` no longer exist;

@@ -806,9 +806,9 @@ namespace Orbiters.ReFit
         private const float Through = .003f, SameFabric = .03f;
 
         // What of the skin that was covered comes through the clothing as fitted.
-        private void Limited(Vector3[] basis, Vector3[] move, MeshSnapshot body, MeshBvh bodyIndex, int[] candidates, ReFitReport report, string label)
+        private void Limited(Vector3[] basis, Vector3[] move, MeshSnapshot body, int[] candidates, ReFitReport report, string label)
         {
-            if (report == null) return;
+            if (report == null || candidates.Length == 0) return;
             var surface = MeshSnapshot.FromWorld(Array.ConvertAll(Enumerable.Range(0, groupCount).ToArray(), g => basis[g] + move[g]), groupTriangles, false);
             var index = MeshSnapshot.BuildIndex(surface);
             var depth = new float[candidates.Length];
@@ -821,10 +821,19 @@ namespace Orbiters.ReFit
                 var under = index.Ray(skin, -up, DeepReach, true, facing);
                 // Without fabric, or over another part of it: past a hem.
                 if (!under.Found || (At(basis, Covering(under)) - At(basis, skinCover[c])).sqrMagnitude >= SameFabric * SameFabric) return;
-                // Skin a shape pushes into the body (one thigh into the other) does not show.
-                var within = bodyIndex.Ray(skin + up * .0005f, up, CoverReach, true, TriangleRule.All);
-                if (within.Found && Vector3.Dot(body.FaceNormal(within.TriangleOrNone), up) > 0f) return;
-                depth[c] = index.ClosestPoint(skin, under.Distance).Distance;
+                var nearest = index.ClosestPoint(skin, under.Distance * 1.001f);
+                // On the inner side of the fabric nearest to it: one thigh a shape pushes into the other.
+                if (nearest.Found && nearest.Distance > Through && Vector3.Dot(skin - nearest.Position, surface.FaceNormal(nearest.TriangleOrNone)) > 0f) depth[c] = nearest.Distance;
+            });
+            if (depth.Max() <= Through) return;
+            // Skin with the inside of the body straight out of it, or other skin near, lines a hollow of the body: it does not show.
+            var bodyIndex = body.Index();
+            Parallel.For(0, depth.Length, c =>
+            {
+                if (depth[c] <= Through) return;
+                var up = body.worldNormals[candidates[c]];
+                var hit = bodyIndex.Ray(body.worldVertices[candidates[c]] + up * .0005f, up, 2f, true, TriangleRule.All);
+                if (hit.Found && (hit.Distance < EnclosedReach || Vector3.Dot(body.FaceNormal(hit.TriangleOrNone), up) > 0f)) depth[c] = 0f;
             });
             int count = depth.Count(d => d > Through);
             if (count == 0) return;

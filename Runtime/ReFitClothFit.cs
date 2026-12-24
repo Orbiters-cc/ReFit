@@ -352,7 +352,7 @@ namespace Orbiters.ReFit
 
             Vector3[] Checked(Vector3[] fitted)
             {
-                Limited(authored, fitted, target, solidIndex, candidates, report, "the fit");
+                Limited(authored, fitted, target, candidates, report, "the fit");
                 return fitted;
             }
 
@@ -430,7 +430,7 @@ namespace Orbiters.ReFit
             var move = Drape(fitted, motions, body, solid, shapeCandidates, shapeGaps, rooms, shapeLack, skinLack,
                 Array.ConvertAll(points, p => motions[p.a] * p.bary.x + motions[p.b] * p.bary.y + motions[p.c] * p.bary.z),
                 Array.ConvertAll(shapeCandidates, t => shapeMotion[t]), null, report, "'" + shapeName + "'", null);
-            Limited(fitted, move, body, solid, shapeCandidates, report, "'" + shapeName + "'");
+            Limited(fitted, move, body, shapeCandidates, report, "'" + shapeName + "'");
             return move;
         }
 

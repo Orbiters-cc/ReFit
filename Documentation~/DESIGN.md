@@ -118,6 +118,14 @@ body or the shapes it shows, and shapes are draped by the same fit in either cas
   in the next, and where skin presses on skin (thighs, buttocks) and not all can be met, the round lacking the least is kept. A contact is only with its own skin and fabric: within
   3 cm (and the slide) of the skin it was made over, of the same limb or the torso, and asking for no more than the motion
   of its skin, what it lacked as made and 4 mm. More is another limb, a mane, another layer.
+- **Short tips.** What still sticks out of the fit in small islands with the fabric closed around them (up to 3 cm high and 50 cm2
+  wide: the tips of short fur) goes under it in a second drape, held out along the fabric's own way out: along the sides of a
+  spike it was pushed aside, and specks stayed. Longer fur comes through in one piece. Clothing resized onto the source is left
+  out: its islands are skin between the legs, and going over them bunched the crotch.
+- **What is left is said.** Covered skin more than 3 mm through its own fabric after the last drape of the fit, or of a shape, is
+  the warning `cloth-fit-limited`, with the distance to the fabric at the deepest place. Skin without fabric, past a hem or
+  facing other skin (a hollow in the body), or on the inner side of the fabric (a thigh a shape pushes into the other) is not
+  counted.
 - **Clothing made for another body** and resized onto the source (told apart as below), or moved by the pose snapping (3 cm
   on average), is fitted twice: around the source first, with 2 mm of room everywhere, then from there onto the target as
   if made for it. Around the source nothing under the skin was meant: each point goes out along the fabric's own way out
@@ -126,8 +134,10 @@ body or the shapes it shows, and shapes are draped by the same fit in either cas
   than 1 cm from a hem. Fabric over no skin known follows the fabric around it. On the target it keeps more room over the
   legs, which bend the most: what it has over the loosest quarter of them, 2 to 10 mm (trousers do, stockings do not).
 - **Shapes.** Body shapes are solved the same way from the fitted clothing, with the same system: its groups take the shape
-  motion of the target skin under them, and the contacts hold the room of the fit over the shaped body. What the fit left
-  is kept, not corrected again by every shape.
+  motion of the target skin under them, and the contacts hold the room of the fit over the shaped body. Where the skin comes
+  out past the fabric's own motion it is given more of the room it had (1.5 mm and a fifth of the difference, up to 5 mm), so a
+  narrow peak stays under coarse fabric at any weight, and shapes added up stay apart. What the fit left is kept, not corrected
+  again by every shape.
 
 **Shapes the target shows.** Clothing fitted from another body is fitted on the target with the followed shapes it
 shows (an MCB custom base's muscles, at 100 by default), so what shows by default is the fit itself, not a fit at zero
@@ -193,7 +203,8 @@ it have the last word (`CoverLayers`), also in its shapes. A caller
 that knows the clothing was resized from another body says so (`ReFitSettings.madeForAnotherBody`: My Avatar, through
 Orbiters Toolkit's `RefitJob.MadeForAnotherBody`, for clothing resized onto the avatar and not made for its original
 base), and the share is not asked: the FashionSuit's trousers, made for the Vulper, lay under the Masculine Canine only
-at the calves (4 %), the Rexouium FishingOutfit under the Ultirex's original, which it was made for, as much (4.4 %).
+at the calves (4 %), the Rexouium FishingOutfit under the Ultirex's original, which it was made for, as much (4.4 %). Clothing
+refitted on one body (source and target are the same) goes around it as well: there is nothing else to ask of it.
 
 Keeping the clothing's armature, the different-base coverage spreads both thighs by 20 degrees on the staged copies
 (the clothing's own thigh bones with them) so fabric can be pushed between thighs that touch, and returns the fit through
@@ -365,6 +376,10 @@ The deterministic runner combines synthetic cases, both authored FBXs and option
 Missing prerequisites are skips, not passes. The v2 inserted-joint result is compared vertex-by-vertex and
 shape-by-shape with v1 within 1 mm. Comparison to the separately authored result uses forward/reverse surface
 statistics and triangle-quality bounds. Neither test implies universal submillimeter authored accuracy.
+
+The fit's distances (room, reaches, the width of the bending) are those of a human in metres. On a model several times larger
+(the 5.2 m tall FBX test, its horn 80 cm high) clothing does not go around what stands out of it; the same model at human size
+is covered but for the last bit at the open hem.
 
 Inspect full debug hierarchies, target versus extra provenance, parent distances, leaf directions and per-bone
 influence totals/counts/bounds. Offscreen previews are necessary additional evidence, not replacements for

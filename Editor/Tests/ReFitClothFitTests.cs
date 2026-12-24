@@ -46,6 +46,28 @@ namespace Orbiters.ReFit.Editor.Tests
         }
 
         [Test]
+        public static void ReusedWorkspaceDiscardsContactsAndResiduals()
+        {
+            var (cloth, elastic) = Elastic(.4f);
+            var wish = new Vector3[cloth.GroupCount];
+            wish[0] = Vector3.up * .01f;
+            var scratch = new ReFitElasticCloth.Workspace(wish);
+            var move = new double[cloth.GroupCount * 3];
+            var contacts = new List<ReFitElasticCloth.Contact>();
+            for (int i = 0; i < 12; i++)
+                contacts.Add(new ReFitElasticCloth.Contact { a = i, b = i, c = i, normal = Vector3.forward,
+                    bary = Vector3.right, weight = .7f, amount = .02f });
+            foreach (int count in new[] { 12, 3, 0 })
+            {
+                contacts.RemoveRange(count, contacts.Count - count);
+                var fresh = (double[])move.Clone();
+                int expected = elastic.Solve(fresh, wish, contacts, 25);
+                Assert.AreEqual(expected, elastic.Solve(move, scratch, contacts, 25));
+                CollectionAssert.AreEqual(fresh, move);
+            }
+        }
+
+        [Test]
         public void TheSolveGivesTheSameBitsEveryTime()
         {
             var body = Shell(Vector3.zero, Radius, 24, 48);

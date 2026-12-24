@@ -170,8 +170,9 @@ namespace Orbiters.ReFit
                     for (int k = 0; k < s.Length; k++) motion += skin.motion[s[k]] * weights[g][k];
                     motions[g] = motion * (falloff != null ? falloff[g] : 1f);
                 });
-                MoveAsOne(authored, motions);
             }
+            // Even a zero motion goes through the rounded rigid transform of each detail.
+            MoveAsOne(authored, motions);
             steps.Lap("motion");
             var start = new Vector3[groupCount];
             for (int g = 0; g < groupCount; g++) start[g] = authored[g] + motions[g];
@@ -384,6 +385,7 @@ namespace Orbiters.ReFit
                 cosine = Mathf.Cos(RayTilt);
                 sine = Mathf.Sin(RayTilt);
                 compiled = MeshBvh.QueriesCompiled;
+                if (compiled) CoveredCompiled(default, null, default, default, 0, 0);
             }
 
             public bool Covered(Vector3 point, Vector3 up)
@@ -399,6 +401,7 @@ namespace Orbiters.ReFit
 
             private static int Test(in BvhView tree, Vector3* faces, Vector3 point, Vector3 up, float c, float s)
             {
+                if (tree.NodeCount == 0) return 0;
                 var filter = new ContactSearch.Filter { faces = faces, direction = up, minimum = Facing };
                 var origin = point + up * .0005f;
                 BvhKernels.Raycast(tree, origin, ReFitSolverMath.Normalized(up), CoverReach, true, true, ref filter, out var hit);

@@ -69,6 +69,8 @@ namespace Orbiters.ReFit
                         triangles = t, masks = masks, groupTriangles = gt, candidates = c,
                         gaps = g, skinGaps = sg, off = o, points = pts, own = own, found = found, hits = h, clear = flags
                     };
+                    // Compile on this thread first. Concurrent calls during compilation fall back to Mono.
+                    if (compiled) QueryCompiled(batch, 0, 0, 0);
                     int blocks = (hits.Length + Block - 1) / Block;
                     Parallel.For(0, blocks + (covers.Length + Block - 1) / Block, j =>
                     {

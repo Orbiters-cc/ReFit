@@ -61,6 +61,7 @@ namespace Orbiters.ReFit
                 fixed (Vector3* p = body.position, n = body.normal)
                 {
                     var grid = new Grid { table = t, mask = mask, entries = e, masks = masks, under = under, position = p, normal = n };
+                    if (compiled) SearchCompiled(grid, default, 0, 0, 0, 0, null);
                     Parallel.For(0, points.Length, g =>
                     {
                         var nearest = index.ClosestPoint(points[g], MaxReach);
@@ -95,6 +96,7 @@ namespace Orbiters.ReFit
 
             private static int Search(in Grid grid, Vector3 point, float distance, float spread, float reach, int region, Sample* found)
             {
+                if (found == null) return 0; // Synchronous compilation before the workers start.
                 for (float radius = Mathf.Min(reach, distance + FirstShell); ; radius = Mathf.Min(reach, (float)(radius + ((double)radius - distance))))
                 {
                     var min = Vector3Int.FloorToInt((point - Vector3.one * radius) / BodyPoints.Cell);

@@ -329,11 +329,16 @@ namespace Orbiters.ReFit
             if (!hit.Found) return 0f;
             skin = hit.Position;
             normal = body.BaryNormal(hit.TriangleOrNone, hit.Bary);
-            var offset = point - skin;
-            float height = Vector3.Dot(offset, normal), distance = hit.Distance;
+            return SignedGap(point - skin, hit.Distance, ref normal, out over);
+        }
+
+        private static float SignedGap(Vector3 offset, float distance, ref Vector3 normal, out bool over)
+        {
+            over = true;
+            float height = ReFitSolverMath.Dot(offset, normal);
             if (height >= 0f) return distance;
             // Under the skin the nearest point is straight out; elsewhere it is the edge of the skin looked at.
-            if (-height < distance * .8f && distance > .001f) { over = false; return 0f; }
+            if (-height < (double)distance * .8f && distance > .001f) { over = false; return 0f; }
             if (distance > .001f) normal = -offset / distance;
             return -distance;
         }
@@ -464,6 +469,7 @@ namespace Orbiters.ReFit
             var position = new Vector3[groupCount];
             var surface = MeshSnapshot.FromWorld(basis, groupTriangles, false);
             MeshBvh index = null;
+            var search = new ContactSearch(points.Length, candidates.Length);
             var fabricContacts = new ReFitElasticCloth.Contact[points.Length];
             var skinContacts = new ReFitElasticCloth.Contact[candidates.Length];
             var held = new bool[candidates.Length];
@@ -519,18 +525,19 @@ namespace Orbiters.ReFit
             // The contacts wanting: the deepest shortfall.
             float FindContacts()
             {
-                var bodyNormals = body.KnownFaceNormals();
+                search.Run(this, body, bodyIndex, index, surface.FaceNormals, position, basis, wish, candidates, gaps, skinGaps, skinMotion);
                 Parallel.For(0, points.Length, i =>
                 {
                     ref var p = ref points[i];
                     fabricContacts[i].weight = 0f;
-                    var at = position[p.a] * p.bary.x + position[p.b] * p.bary.y + position[p.c] * p.bary.z;
-                    float gap = Gap(at, p.outward, p.mask, body, bodyIndex, bodyMasks, out var normal, out var skin, out bool over);
-                    float missing = gaps[i] - gap;
+                    ref var hit = ref search.hits[i];
+                    float missing = gaps[i] - hit.gap;
+                    if (hit.over == 0 || missing <= -Nearby) return;
+                    var skin = hit.skin;
+                    var normal = hit.normal;
                     var moved = Displaced(p.a) * p.bary.x + Displaced(p.b) * p.bary.y + Displaced(p.c) * p.bary.z;
                     if (pointSkin != null && Away(skin, pointSkin[i], pointMotion[i] - (wish[p.a] * p.bary.x + wish[p.b] * p.bary.y + wish[p.c] * p.bary.z), p.apart) ||
                         Vector3.Dot(moved, normal) + missing > Most(pointMotion[i], normal, moved, lacks[i])) return;
-                    if (!over || missing <= -Nearby) return;
                     fabricContacts[i] = Hold(p.a, p.b, p.c, p.bary, normal, Vector3.Dot(skin, normal) + gaps[i], p.area);
                 });
                 Parallel.For(0, candidates.Length, c =>
@@ -542,22 +549,9 @@ namespace Orbiters.ReFit
                     skinContacts[c].weight = 0f;
                     var skin = body.worldVertices[t];
                     var normal = body.worldNormals[t];
-                    var facing = SurfaceRules.Facing(surface.FaceNormals, normal, Facing);
-                    // The fabric straight beneath, where it is the fabric that covered this skin; else that fabric itself.
-                    var cover = skinCover[c];
-                    var own = At(basis, cover);
-                    var slid = skinMotion[c] - At(wish, cover);
+                    if (search.clear[c] && !was) return;
+                    var on = search.covers[c];
                     float off = skinOff[c];
-                    bool Its(MeshBvh.Hit hit, out Cover found)
-                    {
-                        found = Covering(hit);
-                        return hit.Found && !Away(At(basis, found), own, slid, off);
-                    }
-                    if (Its(index.Ray(skin + normal * (skinGaps[c] + Nearby), normal, CoverReach, true, facing), out var on))
-                    {
-                        if (!was) return;
-                    }
-                    else if (!Its(index.Ray(skin + normal * (MaxClearance + Nearby), -normal, DeepReach, true, facing), out on)) on = cover;
                     var offset = At(position, on) - skin;
                     float height = Vector3.Dot(offset, normal);
                     if (height >= skinGaps[c] + Nearby && !was || Away(offset - normal * height, Vector3.zero, Vector3.zero, off)) return;
@@ -625,8 +619,9 @@ namespace Orbiters.ReFit
         // Farther from where it is to be than it may be, having slid this much and been this far off.
         private static bool Away(Vector3 found, Vector3 expected, Vector3 slid, float off)
         {
-            float most = SamePlace + slid.magnitude + off;
-            return (found - expected).sqrMagnitude > most * most;
+            float most = (float)((double)SamePlace + ReFitSolverMath.Length(slid) + off);
+            var delta = found - expected;
+            return ReFitSolverMath.Dot(delta, delta) > (double)most * most;
         }
 
         // The gap each point of the fabric has at positions (its own least gap at most): what a shape keeps.

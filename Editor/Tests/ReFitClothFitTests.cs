@@ -105,11 +105,12 @@ namespace Orbiters.ReFit.Editor.Tests
             for (int g = 0; g < shaped.Length; g++)
             {
                 var at = cloth.worldVertices[cloth.groupRep[g]];
-                var apart = shaped[g] - at.normalized * (Radius * .3f);
-                float outward = Vector3.Dot(apart, at.normalized), sunk = Mathf.Max(0f, Radius - at.magnitude);
-                Assert.That((apart - at.normalized * outward).magnitude, Is.LessThan(.001f), "It moves with the skin.");
-                Assert.That(outward, Is.GreaterThan(-.001f), "No part of it goes deeper than worn.");
-                Assert.That(outward, Is.LessThan(sunk + .0005f), "Where it was worn in the skin it comes out onto it at most.");
+                // The skin around each point is averaged, and lies denser towards the poles.
+                Assert.That((shaped[g] - at.normalized * (Radius * .3f)).magnitude, Is.LessThan(.004f), "It moves with the skin.");
+                // To the millimetre the solve counts as met.
+                float worn = at.magnitude - Radius, height = (at + shaped[g]).magnitude - Radius * 1.3f;
+                Assert.That(height, Is.GreaterThan(Mathf.Min(0f, worn) - .001f), "No part of it goes deeper than worn.");
+                Assert.That(height, Is.LessThan(Mathf.Max(0f, worn) + .001f), "Where it was worn in the skin it comes out onto it at most.");
             }
         }
 

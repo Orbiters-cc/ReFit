@@ -144,22 +144,30 @@ namespace Orbiters.ReFit
             // 1. The motion of the skin under each group (the skin around it where none is under it).
             var authoredSurface = MeshSnapshot.FromWorld(authored, groupTriangles, false);
             var authoredIndex = MeshSnapshot.BuildIndex(authoredSurface);
-            var sourceCovered = new bool[source.worldVertices.Length];
-            Parallel.For(0, sourceCovered.Length, v =>
-                sourceCovered[v] = Covered(source.worldVertices[v], source.worldNormals[v], authoredSurface, authoredIndex));
-            var skin = BodyPoints.FromSource(source, sourceTriangleMasks, registration, sourceCovered);
             var sourceIndex = source.Index();
-            Samples(authored, skin, sourceIndex, out var samples, out var weights);
-            steps.Lap("motion");
             var motions = new Vector3[groupCount];
-            Parallel.For(0, groupCount, g =>
+            BodyPoints skin = null;
+            int[][] samples = null;
+            float[][] weights = null;
+            // Wrapping uses OntoItself. Every skin sample moves by zero and only ownKnown
+            // determines trust, so no source coverage, neighbourhood or sample weights are needed.
+            if (!wrapping)
             {
-                var motion = Vector3.zero;
-                var s = samples[g];
-                for (int k = 0; k < s.Length; k++) motion += skin.motion[s[k]] * weights[g][k];
-                motions[g] = motion * (falloff != null ? falloff[g] : 1f);
-            });
-            MoveAsOne(authored, motions);
+                var sourceCovered = new bool[source.worldVertices.Length];
+                Parallel.For(0, sourceCovered.Length, v =>
+                    sourceCovered[v] = Covered(source.worldVertices[v], source.worldNormals[v], authoredSurface, authoredIndex));
+                skin = BodyPoints.FromSource(source, sourceTriangleMasks, registration, sourceCovered);
+                Samples(authored, skin, sourceIndex, out samples, out weights);
+                Parallel.For(0, groupCount, g =>
+                {
+                    var motion = Vector3.zero;
+                    var s = samples[g];
+                    for (int k = 0; k < s.Length; k++) motion += skin.motion[s[k]] * weights[g][k];
+                    motions[g] = motion * (falloff != null ? falloff[g] : 1f);
+                });
+                MoveAsOne(authored, motions);
+            }
+            steps.Lap("motion");
             var start = new Vector3[groupCount];
             for (int g = 0; g < groupCount; g++) start[g] = authored[g] + motions[g];
             progress?.Invoke(.3f);
@@ -235,7 +243,7 @@ namespace Orbiters.ReFit
             var startSurface = MeshSnapshot.FromWorld(start, groupTriangles, false);
             var startIndex = MeshSnapshot.BuildIndex(startSurface);
             var under = new bool[targetCount];
-            Parallel.For(0, targetCount, t => under[t] = (hidden == null || !hidden[t]) && startIndex.ClosestPoint(target.worldVertices[t], GrownReach).Found);
+            Parallel.For(0, targetCount, t => under[t] = (covered[t] || raised != null && grown[t]) && (hidden == null || !hidden[t]) && startIndex.ClosestPoint(target.worldVertices[t], GrownReach).Found);
             if (raised != null)
             {
                 Parallel.For(0, targetCount, t => grown[t] = grown[t] && under[t] &&
@@ -248,7 +256,7 @@ namespace Orbiters.ReFit
             for (int t = 0; t < targetCount; t++) near[t] = covered[t] && under[t] && !(sunk[t] && head[t]) && !enclosed[t];
             var candidateList = new List<int>();
             for (int t = 0; t < targetCount; t++) if (near[t]) candidateList.Add(t);
-            var skinTrust = new float[skin.position.Length];
+            var skinTrust = new float[skin?.position.Length ?? 0];
             Parallel.For(0, skinTrust.Length, k =>
             {
                 var laid = targetIndex.ClosestPoint(skin.position[k] + skin.motion[k], MaxReach);
@@ -261,7 +269,7 @@ namespace Orbiters.ReFit
                 registered, target, targetIndex, resized ? FabricUp(authoredSurface, authoredIndex) : null);
             steps.Lap("points");
             if (wrapping) Lift(motions);
-            BuildElastic(authoredSurface, authoredIndex, sourceIndex, samples, weights, skin.motion, skinTrust, motions);
+            BuildElastic(authoredSurface, authoredIndex, sourceIndex, samples, weights, skin?.motion, skinTrust, motions);
             var candidates = SkinGaps(candidateList.ToArray(), counterpartPoint, counterpartNormal, sunk, authoredSurface, authoredIndex, grown, target, startSurface, startIndex);
             for (int c = 0; c < candidates.Length; c++)
                 if (grown != null && grown[candidates[c]]) counterpartPoint[candidates[c]] = target.worldVertices[candidates[c]] - At(motions, skinCover[c]);
@@ -293,7 +301,7 @@ namespace Orbiters.ReFit
                 if (hidden != null && hidden[t]) return;
                 var p = target.worldVertices[t];
                 shapeCovered[t] = Covered(p, target.worldNormals[t], surface, index);
-                near[t] = index.ClosestPoint(p, CoverReach).Found;
+                near[t] = shapeCovered[t] && index.ClosestPoint(p, CoverReach).Found;
             });
             var candidates = new List<int>();
             for (int t = 0; t < count; t++) if (shapeCovered[t] && near[t]) candidates.Add(t);

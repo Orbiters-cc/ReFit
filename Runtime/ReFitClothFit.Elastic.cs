@@ -116,6 +116,7 @@ namespace Orbiters.ReFit
             DeltaField.Smooth(around, graph, AroundPasses, 1f);
             Parallel.For(0, groupCount, g =>
             {
+                if (wrapping) { trust[g] = ownKnown[g] ? 1f / (1f + (wish[g] - around[g]).sqrMagnitude / (Disagreement * Disagreement)) : UnknownTrust; return; }
                 var nearest = sourceIndex.ClosestPoint(authored[g], MaxReach);
                 float distance = (nearest.Found ? nearest.Distance : MaxReach) / HoldReach;
                 float apart = 0f, reached = 0f;
@@ -125,7 +126,6 @@ namespace Orbiters.ReFit
                     reached += weights[g][k] * skinTrust[samples[g][k]];
                 }
                 float alone = (wish[g] - around[g]).sqrMagnitude / (Disagreement * Disagreement);
-                if (wrapping) { trust[g] = ownKnown[g] ? 1f / (1f + (wish[g] - around[g]).sqrMagnitude / (Disagreement * Disagreement)) : UnknownTrust; return; }
                 trust[g] = Mathf.Max(LeastTrust, reached / (1f + alone) / ((1f + distance * distance) * (1f + apart / (Disagreement * Disagreement))));
             });
             elastic = new ReFitElasticCloth(authored, groupTriangles, adjacency, trust, Ties(authoredSurface, authoredIndex));

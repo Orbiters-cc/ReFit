@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using NUnit.Framework;
 using Orbiters.Toolkit.Armature;
 using UnityEngine;
+using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
 namespace Orbiters.ReFit.Editor.Tests
@@ -46,6 +48,7 @@ namespace Orbiters.ReFit.Editor.Tests
         [Test]
         public void AMeshWithPositionsThatAreNoNumbersIsRefusedByName([Values(false, true)] bool clothingToo)
         {
+            LogAssert.Expect(LogType.Error, new Regex("mesh-broken"));
             var result = Fit((target, clothing) =>
             {
                 var mesh = clothingToo ? clothing.sharedMesh : target.body.sharedMesh;
@@ -109,6 +112,7 @@ namespace Orbiters.ReFit.Editor.Tests
                         weights[1000] = default;
                         weights[1001].boneIndex3 = 99;
                         weights[1001].weight3 = .5f;
+                        LogAssert.Expect(LogType.Error, "Bone index is not within the number of bones.");
                         mesh.boneWeights = weights;
                         mesh.triangles = mesh.triangles.Concat(new[] { 40, 40, 41, 1200, 1200, 1200 }).ToArray();
                     }

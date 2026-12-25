@@ -60,20 +60,25 @@ namespace Orbiters.ReFit
 
         /// <summary>
         /// Builds a normalized-name (<see cref="BoneNames.Normalize"/>) -> Transform index of the skeleton transforms
-        /// under <paramref name="root"/> (<see cref="SkeletonTransforms"/>). Ambiguous names keep the first occurrence.
+        /// under <paramref name="root"/> (<see cref="SkeletonTransforms"/>). Of several bones of one name, the humanoid one stands
+        /// for it, else the first.
         /// Equivalent humanoid names ("Left arm", "upper_arm.L") are resolved through <see cref="BuildHumanoidBoneIndex"/>.
         /// </summary>
         public static Dictionary<string, Transform> BuildNameIndex(Transform root, Transform excludedRoot = null)
         {
             var index = new Dictionary<string, Transform>();
             if (root == null) return index;
-            foreach (var t in SkeletonTransforms(root, excludedRoot))
+            var animator = FindHumanoidAnimator(root.gameObject);
+            for (var bone = HumanBodyBones.Hips; animator != null && bone < HumanBodyBones.LastBone; bone++) Add(animator.GetBoneTransform(bone));
+            foreach (var t in SkeletonTransforms(root, excludedRoot)) Add(t);
+            return index;
+
+            void Add(Transform t)
             {
-                if (IsExcluded(t, excludedRoot)) continue;
+                if (t == null || IsExcluded(t, excludedRoot)) return;
                 var key = BoneNames.Normalize(t.name);
                 if (key.Length > 0 && !index.ContainsKey(key)) index[key] = t;
             }
-            return index;
         }
 
         /// <summary>Builds a humanoid-bone -> Transform index from <paramref name="seed"/> (Animator data) first, then from bone names (<see cref="BoneNames.TryInferHumanoid"/>, first in hierarchy order).</summary>
@@ -238,7 +243,8 @@ namespace Orbiters.ReFit
         /// The transforms under <paramref name="root"/>, in hierarchy order, that belong to a skeleton: the bones and root
         /// bones of its skinned meshes, their ancestors, and everything under a bone (end bones, PhysBone chains, props).
         /// An object beside the armature is no bone whatever its name: a tail mesh object "Tail1" is not an outfit's tail
-        /// bone "Tail1". Every transform when no skinned mesh there has bones.
+        /// bone "Tail1". Nor are the bones of clothing worn beside it on an armature of its own, which are named like the avatar's.
+        /// Every transform when no skinned mesh there has bones.
         /// </summary>
         public static List<Transform> SkeletonTransforms(Transform root, Transform excludedRoot = null)
         {
@@ -264,7 +270,23 @@ namespace Orbiters.ReFit
                 for (var at = t; at != null && !inSkeleton; at = at.parent) inSkeleton = bones.Contains(at);
                 if (inSkeleton) skeleton.Add(t);
             }
-            return skeleton;
+            var animator = FindHumanoidAnimator(root.gameObject);
+            var hips = animator != null ? animator.GetBoneTransform(HumanBodyBones.Hips)
+                : skeleton.Find(t => BoneNames.TryInferHumanoid(t.name, out var bone) && bone == HumanBodyBones.Hips);
+            if (hips == null || !hips.IsChildOf(root)) return skeleton;
+            var own = Branch(hips);
+            var worn = new HashSet<Transform>();
+            foreach (var t in skeleton)
+                if (Branch(t) != own && BoneNames.TryInferHumanoid(t.name, out _)) worn.Add(Branch(t));
+            worn.Remove(root);
+            return worn.Count == 0 ? skeleton : skeleton.FindAll(t => !worn.Contains(Branch(t)));
+
+            // The object right under the root that a bone is in.
+            Transform Branch(Transform t)
+            {
+                while (t != root && t.parent != root) t = t.parent;
+                return t;
+            }
         }
 
         private static bool IsExcluded(Transform transform, Transform excludedRoot)

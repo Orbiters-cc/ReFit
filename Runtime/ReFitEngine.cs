@@ -1161,7 +1161,11 @@ namespace Orbiters.ReFit
                     CoverBending(state, fit.primaryGroupDeltas);
                 }
             }
-            else fit.primaryGroupDeltas = state.wantMesh ? new Vector3[asset.GroupCount] : state.targetSpaceBaseGroupDeltas;
+            else
+            {
+                fit.primaryGroupDeltas = state.wantMesh ? new Vector3[asset.GroupCount] : state.targetSpaceBaseGroupDeltas;
+                if (state.wantMesh) NotBent(state, "it was made for this body and stays as it lies on it.");
+            }
 
             if (state.wantMesh)
             {

@@ -9,7 +9,8 @@ namespace Orbiters.ReFit
     public partial class ReFitEngine
     {
         // The poses the fit is looked at in, degrees: thighs raised (forwards) and turned out, knees and elbows bent, upper arms
-        // lowered and brought forwards; left, then right. All joints far bent, and legs apart with the arms forwards.
+        // lowered and brought forwards; left, then right. All joints far bent;
+        // and legs apart with the arms forwards.
         private static readonly (bool deep, (float raise, float outwards, float knee, float elbow, float lower, float forwards) left, (float, float, float, float, float, float) right)[] WearerPoses =
         {
             (true, (75f, 25f, 100f, 120f, 0f, 0f), (75f, 25f, 100f, 120f, 0f, 0f)),
@@ -88,15 +89,28 @@ namespace Orbiters.ReFit
         private static void CoverBending(State state, Vector3[] groupDeltas)
         {
             var wearer = state.wearer;
-            if (wearer == null || wearer.bends.Count == 0) return;
             var asset = state.asset;
+            if (wearer == null || wearer.bends.Count == 0)
+            {
+                if (asset.rigid || state.targetBasis.rigid) return;
+                NotBent(state, wearer != null ? "no arm or leg of the avatar was found."
+                    : !state.settings.transferWeights ? "it keeps its own skin weights, as asked."
+                    : state.assetBoneToNew == null ? "it hangs on the avatar's own bones and keeps its skin weights."
+                    : "none of its bones stands for one of the avatar's.");
+                return;
+            }
             wearer.index = state.targetBvh;
             var made = asset.groupRep.Select(v => asset.worldVertices[v]).ToArray();
             var positions = made.Select((p, g) => p + groupDeltas[g]).ToArray();
             var cover = new BendingCover(state.clothFit.Fabric, WeightTransfer.GroupTriangles(asset), asset.groupAdjacency, wearer.body, wearer.index,
                 WeightTransfer.LimbsOf(wearer, out var alone), alone, wearer.bends, state.cancellationToken);
             int moved = cover.Cover(positions, Weigh, out var weighed, out int bare, out int left);
-            if (moved == 0) return;
+            if (moved == 0)
+            {
+                state.Report.Info("bending-covered", bare == 0 ? "With the wearer's joints bent no skin showed under the clothing."
+                    : $"With the wearer's joints bent the skin showed under the clothing at {bare} places; none of it could be covered.");
+                return;
+            }
             state.raised = new Vector3[groupDeltas.Length];
             for (int g = 0; g < groupDeltas.Length; g++)
             {
@@ -115,6 +129,9 @@ namespace Orbiters.ReFit
                 return Array.ConvertAll(asset.groupRep, v => state.newWeights[v]);
             }
         }
+
+        private static void NotBent(State state, string reason) =>
+            state.Report.Info("bending-not-covered", "The clothing was not looked at with the wearer's joints bent: " + reason);
 
         // The clothing's weights as it lies on the target (see WeightTransfer).
         private static BoneWeight[] NewWeights(State state, Vector3[] groupDeltas, ReFitReport report, out ReFitWeightTransferDebugInfo debug) =>

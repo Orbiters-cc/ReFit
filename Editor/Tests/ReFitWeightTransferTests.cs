@@ -70,6 +70,9 @@ namespace Orbiters.ReFit.Editor.Tests
                 return Skin("Trouser leg", clothing, new[] { "Hips", "Left leg", "Left knee", "Left foot" }, shape, y => Thigh(y, MadeForKnee, .1f), extra, extraShare);
             }
 
+            /// <summary>Clothing worn on the avatar and made for it: refitted onto the avatar it is on.</summary>
+            internal ReFitComputation FitInPlace(SkinnedMeshRenderer clothing) => Fit(clothing, this, new ReFitSettings { coverDifferentBaseBody = true, savePrefab = false });
+
             /// <summary>
             /// The refit's weights, on the clothing's own bones: as Orbiters Toolkit asks for them (the clothing keeps its armature)
             /// or on an armature rebuilt from the avatar's.
@@ -171,6 +174,111 @@ namespace Orbiters.ReFit.Editor.Tests
                 Assert.That(DeepestWhenBent(shape.vertices, leg.Refit(clothing, rebuilt)), Is.LessThan(.002f), "Refitted, it stays under the fabric");
             }
         }
+
+        [Test]
+        public void ClothingRefittedOntoTheAvatarItIsWornOnBendsWithIt()
+        {
+            using (var leg = new Leg(Knee))
+            {
+                var shape = Tube(LegRadius + .008f, .1f, .9f, 65);
+                var result = leg.FitInPlace(leg.Wear(shape));
+                try
+                {
+                    Assert.That(result.success, Is.True, string.Join("\n", result.report.messages));
+                    var said = result.report.messages.Select(m => m.code).Where(code => code != "phase-timing").Distinct().ToArray();
+                    Assert.That(said, Has.Member("weights-transferred"));
+                    Assert.That(said, Has.Member("bending-covered"));
+                    Assert.That(DeepestWhenBent(result.mesh.vertices, result.mesh.boneWeights), Is.LessThan(.002f));
+                }
+                finally { if (result.mesh != null) Object.DestroyImmediate(result.mesh); }
+            }
+        }
+
+        [Test]
+        public void ARebuiltArmatureHoldsTheAvatarsBonesAndTheClothingsOwn([Values(false, true)] bool othersWorn)
+        {
+            using (var leg = new Leg(Knee))
+            using (var made = new Leg(MadeForKnee))
+            {
+                // Under the avatar the clothing has a copy of itself, bones of the same names; other clothing there may share them all.
+                Func<Vector3, float> front = p => p.z > .05f && p.y > .7f ? .6f : 0f;
+                if (othersWorn) leg.Wear(Tube(LegRadius + .02f, .1f, .9f, 65), "Ribbon physics", front);
+                var clothing = leg.Wear(Tube(LegRadius + .008f, .1f, .9f, 65), "Ribbon physics", front);
+                var result = leg.Fit(clothing, made, new ReFitSettings { replaceArmature = true, savePrefab = false });
+                try
+                {
+                    Assert.That(result.success, Is.True, string.Join("\n", result.report.messages));
+                    foreach (var bone in result.bones)
+                    {
+                        if (bone.name == "Ribbon physics") { Assert.That(bone.origin, Is.EqualTo(ReFitBoneOrigin.Asset)); continue; }
+                        Assert.That(bone.origin, Is.EqualTo(ReFitBoneOrigin.Target), bone.name);
+                        Assert.That(ReFitUtility.ResolvePath(leg.root.transform, bone.path).IsChildOf(leg.root.transform.Find("Hips")), Is.True, bone.name + " is one of the avatar's bones");
+                    }
+                    var kept = result.keptPlacements.Single();
+                    Assert.That(result.bones[kept.boneIndex].name, Is.EqualTo("Ribbon physics"));
+                    Assert.That(ReFitUtility.ResolvePath(leg.root.transform, kept.targetParentPath).name, Is.EqualTo("LeftUpperLeg"));
+                }
+                finally { if (result.mesh != null) Object.DestroyImmediate(result.mesh); }
+            }
+        }
+
+        [Test]
+        public void ClothingAboveTheAvatarsArmatureIsNotItsSkeleton()
+        {
+            var root = new GameObject("__ReFitHumanoid") { hideFlags = HideFlags.HideAndDontSave };
+            Avatar avatar = null;
+            try
+            {
+                var armature = Skeleton("Body", "Armature");
+                avatar = AvatarBuilder.BuildHumanAvatar(root, new HumanDescription
+                {
+                    human = Bones.Select(b => new HumanBone { boneName = b.name, humanName = HumanTrait.BoneName[(int)b.bone], limit = new HumanLimit { useDefaultValues = true } }).ToArray(),
+                    skeleton = new[] { root.transform, armature }.Concat(armature.GetComponentsInChildren<Transform>().Skip(1))
+                        .Select(t => new SkeletonBone { name = t.name, position = t.localPosition, rotation = t.localRotation, scale = t.localScale }).ToArray(),
+                    upperArmTwist = .5f, lowerArmTwist = .5f, upperLegTwist = .5f, lowerLegTwist = .5f, armStretch = .05f, legStretch = .05f
+                });
+                Assert.That(avatar.isValid && avatar.isHuman, Is.True, "The avatar of the test is a humanoid");
+                root.AddComponent<Animator>().avatar = avatar;
+                var worn = Skeleton("Coat", "Outfit");
+                worn.SetAsFirstSibling();
+                new GameObject("Strap").transform.SetParent(worn, false);
+                foreach (var (_, name, _, _) in Bones)
+                    Assert.That(HumanoidBoneMapper.BuildNameIndex(root.transform)[Orbiters.Toolkit.Armature.BoneNames.Normalize(name)].IsChildOf(armature), Is.True, name);
+                Assert.That(HumanoidBoneMapper.BuildNameIndex(root.transform).ContainsKey(Orbiters.Toolkit.Armature.BoneNames.Normalize("Strap")), Is.False);
+                Assert.That(HumanoidBoneMapper.BuildHumanoidBoneIndex(root.transform).Values.All(t => t.IsChildOf(armature)), Is.True);
+            }
+            finally { Object.DestroyImmediate(root); if (avatar != null) Object.DestroyImmediate(avatar); }
+
+            Transform Skeleton(string mesh, string name)
+            {
+                var top = new GameObject(name).transform;
+                top.SetParent(root.transform, false);
+                foreach (var (_, bone, parent, at) in Bones)
+                {
+                    var t = new GameObject(bone).transform;
+                    t.SetParent(parent == null ? top : top.GetComponentsInChildren<Transform>().First(p => p.name == parent), false);
+                    t.position = at;
+                }
+                var skinned = new GameObject(mesh).AddComponent<SkinnedMeshRenderer>();
+                skinned.transform.SetParent(root.transform, false);
+                skinned.bones = top.GetComponentsInChildren<Transform>().Skip(1).ToArray();
+                return top;
+            }
+        }
+
+        private static readonly (HumanBodyBones bone, string name, string parent, Vector3 at)[] Bones =
+        {
+            (HumanBodyBones.Hips, "Hips", null, new Vector3(0f, 1f, 0f)), (HumanBodyBones.Spine, "Spine", "Hips", new Vector3(0f, 1.1f, 0f)),
+            (HumanBodyBones.Head, "Head", "Spine", new Vector3(0f, 1.6f, 0f)),
+            (HumanBodyBones.LeftUpperArm, "Left arm", "Spine", new Vector3(-.2f, 1.45f, 0f)), (HumanBodyBones.LeftLowerArm, "Left elbow", "Left arm", new Vector3(-.45f, 1.45f, 0f)),
+            (HumanBodyBones.LeftHand, "Left wrist", "Left elbow", new Vector3(-.7f, 1.45f, 0f)),
+            (HumanBodyBones.RightUpperArm, "Right arm", "Spine", new Vector3(.2f, 1.45f, 0f)), (HumanBodyBones.RightLowerArm, "Right elbow", "Right arm", new Vector3(.45f, 1.45f, 0f)),
+            (HumanBodyBones.RightHand, "Right wrist", "Right elbow", new Vector3(.7f, 1.45f, 0f)),
+            (HumanBodyBones.LeftUpperLeg, "Left leg", "Hips", new Vector3(-.1f, .95f, 0f)), (HumanBodyBones.LeftLowerLeg, "Left knee", "Left leg", new Vector3(-.1f, .5f, 0f)),
+            (HumanBodyBones.LeftFoot, "Left ankle", "Left knee", new Vector3(-.1f, .1f, 0f)),
+            (HumanBodyBones.RightUpperLeg, "Right leg", "Hips", new Vector3(.1f, .95f, 0f)), (HumanBodyBones.RightLowerLeg, "Right knee", "Right leg", new Vector3(.1f, .5f, 0f)),
+            (HumanBodyBones.RightFoot, "Right ankle", "Right knee", new Vector3(.1f, .1f, 0f)),
+        };
 
         [Test]
         public void LooseClothKeepsItsOwnWeights()

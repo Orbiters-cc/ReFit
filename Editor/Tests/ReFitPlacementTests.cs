@@ -74,9 +74,9 @@ namespace Orbiters.ReFit.Editor.Tests
                 var stage = PoseNormalizer.CreateStage(BuildBlendshapeOnlyRequest(fixture, fixture.targetSpaceAccessory.renderer), report);
                 try
                 {
-                    AssertTrue(stage != null && stage.targetExcludedAssetRoot != null, "The avatar's own copy of the clothing was not set apart.\n" + FormatReport(report));
+                    AssertTrue(stage != null && stage.wornAssetCopy != null, "The avatar's own copy of the clothing was not set apart.\n" + FormatReport(report));
                     foreach (var pair in stage.assetBoneToSource)
-                        AssertTrue(pair.Value == null || !pair.Value.IsChildOf(stage.targetExcludedAssetRoot),
+                        AssertTrue(pair.Value == null || !pair.Value.IsChildOf(stage.wornAssetCopy),
                             $"Clothing bone '{pair.Key.name}' matched its own copy instead of the avatar's skeleton.");
                     var hips = stage.assetRenderer.bones[(int)RigBone.Hips];
                     AssertTrue(stage.assetBoneToSource.TryGetValue(hips, out var match) && match == stage.targetRoot.transform.Find("Hips"),

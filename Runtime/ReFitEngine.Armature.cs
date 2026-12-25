@@ -208,8 +208,8 @@ namespace Orbiters.ReFit
             assetBoneToNewOut = null;
 
             var targetRoot = stage.targetRoot.transform;
-            var targetNameIndex = HumanoidBoneMapper.BuildNameIndex(targetRoot, stage.targetExcludedAssetRoot);
-            var targetHumanIndex = HumanoidBoneMapper.BuildHumanoidBoneIndex(targetRoot, stage.targetHumanMap, stage.targetExcludedAssetRoot);
+            var targetNameIndex = HumanoidBoneMapper.BuildNameIndex(targetRoot, stage.wornAssetCopy);
+            var targetHumanIndex = HumanoidBoneMapper.BuildHumanoidBoneIndex(targetRoot, stage.targetHumanMap, stage.wornAssetCopy);
             var sourceHumanIndex = HumanoidBoneMapper.BuildHumanoidBoneIndex(stage.sourceRoot.transform, stage.sourceHumanMap);
 
             var stageBones = new List<Transform>();

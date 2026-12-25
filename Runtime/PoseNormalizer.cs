@@ -35,9 +35,10 @@ namespace Orbiters.ReFit
         public Dictionary<HumanBodyBones, Transform> targetHumanMap;
         /// <summary>Root transform of the staged standalone asset (null when the asset lives on the source avatar).</summary>
         public Transform assetStageRoot;
-        /// <summary>Nested target-space asset copy inside <see cref="targetRoot"/> that must be ignored for target skeleton/body indexing.</summary>
-        public Transform targetExcludedAssetRoot;
-        /// <summary>The clothing's own copy within the staged target when it is worn there: its bones are not the avatar's.</summary>
+        /// <summary>
+        /// The clothing's own copy within the staged target when it is worn there: neither its bones nor its meshes are the
+        /// avatar's, and nothing that looks for the avatar's skeleton or body may find them.
+        /// </summary>
         public Transform wornAssetCopy;
         /// <summary>Body shapes the asset sets while worn (see <see cref="ReFitRequest.wornBodyShapes"/>).</summary>
         internal Dictionary<string, float> wornBodyShapes;
@@ -108,10 +109,10 @@ namespace Orbiters.ReFit
                     return null;
                 }
 
-                stage.sourceHumanMap = HumanoidBoneMapper.GetHumanoidMap(stage.sourceRoot, report);
+                stage.sourceHumanMap = HumanoidBoneMapper.GetHumanoidMap(stage.sourceRoot, report, stage.sourceIsTarget ? stage.wornAssetCopy : null);
                 stage.targetHumanMap = stage.sourceIsTarget
                     ? stage.sourceHumanMap
-                    : HumanoidBoneMapper.GetHumanoidMap(stage.targetRoot, report, stage.targetExcludedAssetRoot);
+                    : HumanoidBoneMapper.GetHumanoidMap(stage.targetRoot, report, stage.wornAssetCopy);
 
                 ScaleToPerson(stage, report);
                 if (!stage.sourceIsTarget) ScaleAndAlign(stage, report);
@@ -139,7 +140,7 @@ namespace Orbiters.ReFit
             // authored rest pose first; inverse skin matrices then return fitted deltas to that pose.
             var assetBones = stage.assetRenderer.bones;
             var assetMatching = HumanoidBoneMapper.MatchBonesByName(assetBones, stage.sourceRoot.transform,
-                stage.sourceIsTarget ? stage.targetExcludedAssetRoot : null);
+                stage.sourceIsTarget ? stage.wornAssetCopy : null);
             var used = new HashSet<Transform>();
             foreach (var weight in stage.assetRenderer.sharedMesh.boneWeights)
             {
@@ -314,12 +315,12 @@ namespace Orbiters.ReFit
                 }
             }
 
-            var sourceExcludedRoot = stage.sourceIsTarget ? stage.targetExcludedAssetRoot : null;
+            var sourceExcludedRoot = stage.sourceIsTarget ? stage.wornAssetCopy : null;
             stage.sourceBody = ResolveBodyRenderer(stage.sourceRoot, request.sourceBodyRenderer,
                 stage.sourceIsTarget ? request.targetAvatar : request.sourceAvatar, stage.assetRenderer, report, "source", sourceExcludedRoot);
             stage.targetBody = stage.sourceIsTarget && request.targetBodyRenderer == null && request.sourceBodyRenderer == null
                 ? stage.sourceBody
-                : ResolveBodyRenderer(stage.targetRoot, request.targetBodyRenderer, request.targetAvatar, stage.assetRenderer, report, "target", stage.targetExcludedAssetRoot);
+                : ResolveBodyRenderer(stage.targetRoot, request.targetBodyRenderer, request.targetAvatar, stage.assetRenderer, report, "target", stage.wornAssetCopy);
             if (stage.sourceIsTarget && stage.sourceBody == null) stage.sourceBody = stage.targetBody;
             if (stage.sourceIsTarget && stage.targetBody == null) stage.targetBody = stage.sourceBody;
         }
@@ -333,10 +334,11 @@ namespace Orbiters.ReFit
             if (request.assetRenderer == request.sourceBodyRenderer || request.assetRenderer == request.targetBodyRenderer)
                 return false;
 
-            if (request.mode == ReFitMode.Blendshape && stage.sourceIsTarget)
-                return true;
+            // Placed by hand over the body it is refitted onto: it only shares that avatar's space, not its skeleton.
+            if (stage.sourceIsTarget)
+                return request.mode == ReFitMode.Blendshape || HasOwnArmature(request.assetRenderer, request.targetAvatar);
 
-            if (request.mode != ReFitMode.MeshAndBlendshape || stage.sourceIsTarget)
+            if (request.mode != ReFitMode.MeshAndBlendshape)
                 return false;
 
             var settings = request.settings;
@@ -345,6 +347,14 @@ namespace Orbiters.ReFit
 
             var metadata = request.assetRenderer.GetComponent<ReFitGeneratedAssetMetadata>();
             return metadata != null && metadata.data != null;
+        }
+
+        // Clothing under an avatar that brings all of its bones, none of them moving anything else of the avatar.
+        private static bool HasOwnArmature(SkinnedMeshRenderer clothing, GameObject avatar)
+        {
+            var root = FindAssetObjectRoot(clothing, null, avatar);
+            return ContainsAllBones(root, clothing) && !avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+                .Any(other => !other.transform.IsChildOf(root) && other.bones.Any(bone => bone != null && bone.IsChildOf(root)));
         }
 
         /// <summary>
@@ -608,10 +618,8 @@ namespace Orbiters.ReFit
                 return;
 
             stage.wornAssetCopy = targetCopy;
-            if (!stage.assetInTargetSpace) return;
-            stage.targetExcludedAssetRoot = targetCopy;
             report.Info("target-asset-copy-excluded",
-                $"Keeping the target-space asset copy '{realAssetRoot.name}' in the staged target for stable paths, but excluding it from target skeleton/body indexing.");
+                $"Keeping the clothing's copy '{realAssetRoot.name}' in the staged target for stable paths, but excluding it from target skeleton/body indexing.");
         }
 
         /// <summary>Smallest ancestor of the renderer containing the renderer, its bones and root bone (the "asset root").</summary>
@@ -999,7 +1007,7 @@ namespace Orbiters.ReFit
                 : Array.Empty<Transform>();
             // The asset's own copy inside the staged target is not the source skeleton.
             stage.assetBoneToSource = HumanoidBoneMapper.MatchBonesByName(assetTransforms, stage.sourceRoot.transform,
-                stage.sourceIsTarget ? stage.targetExcludedAssetRoot : null);
+                stage.sourceIsTarget ? stage.wornAssetCopy : null);
 
             if (stage.assetInTargetSpace)
             {

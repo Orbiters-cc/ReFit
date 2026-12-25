@@ -1104,10 +1104,23 @@ namespace Orbiters.ReFit.Editor.Tests
         internal static Transform[] OutputBones(ReFitComputation comp, Fixture fixture)
         {
             if (!comp.armatureReplaced) return fixture.clothing.bones;
-            return comp.bones.Select(b => b == null ? null
-                : b.origin == ReFitBoneOrigin.Target ? ReFitUtility.ResolvePath(fixture.target.transform.root, b.path)
-                : b.origin == ReFitBoneOrigin.Asset ? ReFitUtility.ResolvePath(fixture.ClothingRoot, b.path)
-                : ReFitUtility.ResolvePath(fixture.source.transform.root, b.path)).ToArray();
+            var avatar = fixture.target.transform.root;
+            var own = comp.bones.Select(b => b == null ? null : ReFitUtility.ResolvePath(b.origin == ReFitBoneOrigin.Target ? avatar
+                : b.origin == ReFitBoneOrigin.Asset ? fixture.ClothingRoot : fixture.source.transform.root, b.path)).ToArray();
+            var made = new Transform[own.Length];
+            return own.Select((bone, i) => bone == null || comp.bones[i].origin == ReFitBoneOrigin.Target ? bone : Kept(i)).ToArray();
+
+            // Bones only the clothing has hang on the avatar's, where the fit put them.
+            Transform Kept(int i)
+            {
+                if (made[i] != null) return made[i];
+                var kept = made[i] = new GameObject(own[i].name).transform;
+                var placed = Array.Find(comp.keptPlacements, p => p.boneIndex == i);
+                kept.SetParent(placed != null ? ReFitUtility.ResolvePath(avatar, placed.targetParentPath) : Kept(Array.IndexOf(own, own[i].parent)), false);
+                kept.SetLocalPositionAndRotation(placed?.localPosition ?? own[i].localPosition, placed?.localRotation ?? own[i].localRotation);
+                kept.localScale = placed?.localScale ?? own[i].localScale;
+                return kept;
+            }
         }
 
         /// <summary>

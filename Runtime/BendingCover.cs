@@ -129,16 +129,20 @@ namespace Orbiters.ReFit
                     if (!pose.bares) continue;
                     var shows = Shows(pose, positions, fabric, weights, worn, room, cover, sunk, drawnIn, ends);
                     if (round == 0) pose.bares = false;
-                    for (int k = 0; k < shows.Length; k++) pose.bares |= shows[k].fabric.Found;
                     for (int k = 0; k < shows.Length; k++)
+                    {
+                        pose.bares |= shows[k].shows;
+                        bool either = worst[k].shows | shows[k].shows;
                         if (shows[k].fabric.Found && !worst[k].drawn && (shows[k].drawn || shows[k].by > worst[k].by)) worst[k] = shows[k];
+                        worst[k].shows = either;
+                    }
                 }
                 int found = 0;
                 for (int k = 0; k < worst.Length; k++)
                 {
                     var spot = worst[k];
+                    if (spot.shows) found++;
                     if (!spot.fabric.Found) continue;
-                    found++;
                     int a = triangles[spot.fabric.Triangle * 3], b = triangles[spot.fabric.Triangle * 3 + 1], c = triangles[spot.fabric.Triangle * 3 + 2];
                     var bary = spot.fabric.Bary;
                     // Asked from where the fit left the fabric.
@@ -154,7 +158,7 @@ namespace Orbiters.ReFit
                 }
                 left = found;
                 if (round == 0) bare = left;
-                if (left == 0) break;
+                if (!Array.Exists(worst, spot => spot.fabric.Found)) break;
                 if (madeRoom == null)
                 {
                     madeRoom = new float[groups];
@@ -266,9 +270,11 @@ namespace Orbiters.ReFit
             return skin.Found ? Mathf.Max(0f, Vector3.Dot(at - skin.Position, Normal(body.worldVertices, skin.Triangle))) : Worn;
         }
 
-        // Skin that shows bare in a pose: the place of the fabric to move, which way at rest, by how much, and how far in all.
+        // Skin that shows bare in a pose: the place of the fabric to move (none where moving it would not cover it), which way at
+        // rest, by how much, and how far in all.
         private struct Bare
         {
+            public bool shows;
             public MeshBvh.Hit fabric;
             public Vector3 way;
             public float by, most;
@@ -353,7 +359,7 @@ namespace Orbiters.ReFit
                     // A corner bare at rest already is none of the bending's.
                     if (point > 0 && room[k] > 0f && !Over(fabric, On(body.worldVertices, t, bary), Normal(body.worldVertices, t), t).Found) continue;
                     if (!Free(pose.index, at, n) || InSight(pose.index, cloth, at, n, Open) < Open) continue;
-                    sunk[k] = true;
+                    sunk[k] = result[k].shows = true;
                     var normal = Normal(body.worldVertices, t);
                     if (draw)
                     {
@@ -364,15 +370,15 @@ namespace Orbiters.ReFit
                         {
                             if (Least(end, over.Triangle) <= LooseEnd) return true;
                             var way = skin + normal * DrawnTo - over.Position;
-                            if (!drawnIn[k]) result[k] = new Bare { fabric = over, way = way.normalized, by = way.magnitude, most = Deep, drawn = true };
+                            if (!drawnIn[k]) result[k] = new Bare { shows = true, fabric = over, way = way.normalized, by = way.magnitude, most = Deep, drawn = true };
                             // In the hollow, and the skin still ahead of it: out by as much as shows, the way that is out when bent.
-                            else if (under.Found) result[k] = new Bare { fabric = under, way = AtRest(under, n), by = under.Distance + DrawnOver, most = Deep };
+                            else if (under.Found) result[k] = new Bare { shows = true, fabric = under, way = AtRest(under, n), by = under.Distance + DrawnOver, most = Deep };
                             drawnIn[k] = true;
                             return true;
                         }
                     }
                     if (under.Found && under.Distance + RaisedTo > result[k].by)
-                        result[k] = new Bare { fabric = under, way = normal, by = under.Distance + RaisedTo, most = Least(hem, under.Triangle) > HemWide ? most : MostRaise };
+                        result[k] = new Bare { shows = true, fabric = under, way = normal, by = under.Distance + RaisedTo, most = Least(hem, under.Triangle) > HemWide ? most : MostRaise };
                 }
                 return false;
             }

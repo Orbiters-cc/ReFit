@@ -305,18 +305,16 @@ namespace Orbiters.ReFit.Editor.Tests
         }
 
         [Test]
-        public void TheOuterSideOfLinedFabricStaysOverItsLining()
+        public void ASmallPartLyingOnTheFabricStaysOverIt()
         {
-            // A jacket's front: the outer side faces out, a finer lining 4 mm beneath it faces the skin, which comes through both.
-            var flat = Sheet(65, 0f);
-            var body = MeshSnapshot.FromWorld(flat.worldVertices.Select(p => p + Vector3.forward * Peak(p, .03f, .0012f)).ToArray(), flat.triangles, true);
-            MeshSnapshot outer = Sheet(9, .009f), lining = Sheet(65, .005f);
-            var cloth = MeshSnapshot.FromWorld(outer.worldVertices.Concat(lining.worldVertices).ToArray(),
-                outer.triangles.Concat(lining.triangles.Reverse().Select(v => v + outer.worldVertices.Length)).ToArray(), true);
-            var fitted = Fitted(cloth, Fit(body, cloth, body, true, out _));
-            var at = cloth.groupOfVertex.Select(g => fitted[g]).ToArray();
-            var over = MeshSnapshot.FromWorld(at.Take(outer.worldVertices.Length).ToArray(), outer.triangles, true);
-            Assert.That(LeastRoomOver(at.Skip(outer.worldVertices.Length), over.worldVertices, over), Is.GreaterThan(.0003f));
+            var body = Sheet(97, 0f);
+            var tuft = Sheet(17, 0f);
+            // 5 cm wide, 7 mm over the fabric all over.
+            var worn = MeshSnapshot.FromWorld(body.worldVertices.Concat(tuft.worldVertices.Select(p => new Vector3(.025f, .425f, .012f) + (p - new Vector3(0f, .45f, 0f)) * .17f)).ToArray(),
+                body.triangles.Concat(tuft.triangles.Select(v => v + body.worldVertices.Length)).ToArray(), true);
+            var cloth = Sheet(33, .005f);
+            var fitted = Fitted(cloth, Fit(worn, cloth, worn, true, out _));
+            Assert.That(fitted.Max(p => p.z), Is.LessThan(.0115f));
         }
 
         private static float Peak(Vector3 p, float height, float width = .00018f) => height * Mathf.Exp(-((p.x - .025f) * (p.x - .025f) + (p.y - .425f) * (p.y - .425f)) / width);

@@ -78,10 +78,6 @@ namespace Orbiters.ReFit
         private const int RoomPasses = 12;
         // Fabric lying on other fabric of the clothing within this moves with it.
         private const float TieReach = .012f;
-        // Lined fabric keeps up to this much between its sides. Which one is outer: by the skin's ways out, evened out over this many
-        // neighbours.
-        private const float LinedMost = .002f;
-        private const int LinedPasses = 12;
         // Resized clothing covers the skin that came through it farther than this along the fabric from its hems.
         private const float HemBand = .01f;
 
@@ -126,9 +122,6 @@ namespace Orbiters.ReFit
 
         private struct Cover { public int a, b, c; public Vector3 bary; }
 
-        // Two sides of lined fabric: the outer one stays this far over the inner one, out of the skin beneath them.
-        private struct Lined { public Cover over, under; public Vector3 outward; public float room, area; }
-
         private ReFitElasticCloth follow, elastic, fine;
         private List<ReFitElasticCloth.Tie> ties;
         /// <summary>The clothing as an elastic surface that gives way over about 3 cm.</summary>
@@ -138,7 +131,6 @@ namespace Orbiters.ReFit
             for (int g = 0; g < groupCount; g++) held[g] = 1f;
             return new ReFitElasticCloth(authored, groupTriangles, adjacency, held, ties.FindAll(tied), FineReach);
         }
-        private Lined[] lined;
         private FabricPoint[] points;
         private MeshBvh solidIndex;
         private float[] skinArea, skinGap, skinLack, skinOff, shapeGaps, shapeLack;
@@ -185,7 +177,6 @@ namespace Orbiters.ReFit
             elastic = new ReFitElasticCloth(authored, groupTriangles, adjacency, trust, ties, WideReach);
             this.ties = ties;
             fine = Fabric(_ => true);
-            lined = LinedFabric(authoredSurface, authoredIndex);
             for (int i = 0; i < points.Length; i++)
             {
                 if (points[i].a == points[i].b) points[i].area = (float)elastic.area[points[i].a];
@@ -237,30 +228,6 @@ namespace Orbiters.ReFit
             var ties = new List<ReFitElasticCloth.Tie>();
             foreach (var tie in found) if (tie.strength > 0f) ties.Add(tie);
             return ties;
-        }
-
-        // The points of fabric lying back to back with other fabric of the clothing (a lining, a turned-over edge), as made. The outer
-        // side is the one that faces out of the skin around, not just of the nearest: that may be fluff the fabric is sunk in.
-        private Lined[] LinedFabric(MeshSnapshot surface, MeshBvh index)
-        {
-            var around = new Vector3[groupCount];
-            foreach (var p in points) if (p.a == p.b) around[p.a] = p.madeOut;
-            DeltaField.Smooth(around, graph, LinedPasses, 1f);
-            var pairs = new Lined[groupCount];
-            Parallel.For(0, groupCount, g =>
-            {
-                var facing = surface.worldNormals[g];
-                float outer = Vector3.Dot(facing, around[g].normalized);
-                if (Mathf.Abs(outer) < Facing) return;
-                var back = index.ClosestPoint(authored[g], TieReach, SurfaceRules.Facing(surface.FaceNormals, -facing, .5f));
-                if (!back.Found) return;
-                Cover self = new Cover { a = g, b = g, c = g, bary = new Vector3(1f, 0f, 0f) }, other = Covering(back);
-                float thick = Vector3.Dot(authored[g] - back.Position, facing);
-                if (thick <= 0f || other.a == g || other.b == g || other.c == g) return;
-                pairs[g] = new Lined { over = outer > 0f ? self : other, under = outer > 0f ? other : self, outward = outer > 0f ? facing : -facing,
-                    room = Mathf.Min(thick, LinedMost), area = (float)elastic.area[g] };
-            });
-            return Array.FindAll(pairs, pair => pair.room > 0f);
         }
 
         // The patch of the body's own skin each small piece lies on by itself (the link of a chain), whichever way its points face;
@@ -695,7 +662,6 @@ namespace Orbiters.ReFit
             var fabricContacts = new ReFitElasticCloth.Contact[points.Length];
             var skinContacts = new ReFitElasticCloth.Contact[candidates.Length];
             var overContacts = new ReFitElasticCloth.Contact[overSkin.Length];
-            var linedContacts = new ReFitElasticCloth.Contact[lined.Length];
             var held = new bool[candidates.Length];
             var planes = new List<ReFitElasticCloth.Contact>();
             long queryMs = 0, solveMs = 0;
@@ -848,15 +814,6 @@ namespace Orbiters.ReFit
                     var on = Covering(above);
                     overContacts[k] = Hold(on.a, on.b, on.c, on.bary, normal, Vector3.Dot(skin, normal) + overRoom[k], skinArea[overSkin[k]]);
                 });
-                // The skin holds out the side of lined fabric next to it; that side, the other.
-                Parallel.For(0, lined.Length, k =>
-                {
-                    ref var pair = ref lined[k];
-                    linedContacts[k].weight = 0f;
-                    var under = At(position, pair.under);
-                    if (Vector3.Dot(At(position, pair.over) - under, pair.outward) >= pair.room + Nearby) return;
-                    linedContacts[k] = Hold(pair.over.a, pair.over.b, pair.over.c, pair.over.bary, pair.outward, Vector3.Dot(under, pair.outward) + pair.room, pair.area);
-                });
                 planes.Clear();
                 wanting = 0;
                 lacking = 0;
@@ -864,7 +821,6 @@ namespace Orbiters.ReFit
                 Collect(fabricContacts);
                 Collect(skinContacts);
                 Collect(overContacts);
-                Collect(linedContacts);
                 return most;
 
                 void Collect(ReFitElasticCloth.Contact[] found)
@@ -1136,10 +1092,13 @@ namespace Orbiters.ReFit
             // Tips of a part joined to more of it by skin that hardly comes out are looked at by themselves too.
             for (int v = 0; v < looked.Length; v++) if (main[v]) height[v] = 0f;
             Islands(LowRidge);
-            // Of a part over the fabric, what lies under it by now and the low tips it left standing out go under it.
+            // Of a part over the fabric, what lies under it by now and the low tips it left standing out go under it. One lying on the
+            // fabric as a whole is no tip: it stays over it.
             foreach (var part in parts)
                 if (!main[part[0]] && looked[part[0]] && part.Exists(low.Contains))
-                    foreach (int v in part) if (height[v] <= 0f || low.Contains(v)) lowered.Add(v);
+                    if (part.TrueForAll(low.Contains)) low.ExceptWith(part);
+                    else foreach (int v in part) if (height[v] <= 0f || low.Contains(v)) lowered.Add(v);
+            foreach (int v in low) normals[v] = up[v];
             return low;
 
             void Islands(float least)
@@ -1160,7 +1119,7 @@ namespace Orbiters.ReFit
                 for (int v = 0; v < height.Length; v++)
                     if (height[v] > least) { int r = Find(v); most[r] = covered[v] && height[v] > LowCovered ? float.PositiveInfinity : Mathf.Max(most[r], height[v]); wide[r] += skinArea[v]; }
                 for (int v = 0; v < height.Length; v++)
-                    if (height[v] > least && most[Find(v)] <= LowIsland && most[Find(v)] > MinClearance && wide[Find(v)] <= LowWide) { low.Add(v); normals[v] = up[v]; }
+                    if (height[v] > least && most[Find(v)] <= LowIsland && most[Find(v)] > MinClearance && wide[Find(v)] <= LowWide) low.Add(v);
             }
         }
 

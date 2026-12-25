@@ -130,20 +130,23 @@ at the seat of `onesie`. The tip of the horn is a known limit; read seenPoke wit
 every shape of the body asked for, in both modes: `classy-chain` (156 shapes), `latex-collar` (195), `latex-corset` (195), `rex-jacket`
 (488) and `fashion-ultipaw-vest` (497). All were fitted, no shape was thrown off, the only warning of the fit was `cloth-fit-limited`.
 
-**Speed.** 0.8.4, the elastic fit before this section (`integ`) and now, interleaved, registrations forgotten before each run, the
-lowest of 5, 7 and 3 runs. Other programs were running in most of them, so take them as about right:
+**Speed.** 0.8.4 and now, interleaved, registrations forgotten before each run. Of eleven runs each only those count in which other programs
+left the processor alone (under 20 % of it): two of 0.8.4, four of now; the lowest of them, in seconds.
 
-| garment | processor s: 0.8.4 | integ | now | clock s: 0.8.4 | integ | now | of it bending |
-|---|---|---|---|---|---|---|---|
-| comfy-sweater | 5.9 | 2.7 | 2.7 | 3.4 | 2.0 | 2.5 | 4 % |
-| hoodie | 7.4 | 2.7 | 3.7 | 2.6 | 1.5 | 1.7 | 6 % |
-| onesie | 15.9 | 6.8 | 7.1 | 14.6 | 3.1 | 4.0 | 6 % |
-| fishing-ultinova-jacket | 8.7 | 2.7 | 2.5 | 8.4 | 4.3 | 3.0 | 3 % |
-| fishing-ultirex-shorts | 16.2 | 6.3 | 8.1 | 7.4 | 3.6 | 4.2 | 4 % |
-| fashion-ultipaw-vest | 20.5 | 6.8 | 7.7 | 14.4 | 4.1 | 5.8 | 6 % |
-| lamiho-ultipaw-pants | 7.1 | 3.3 | 3.7 | 4.5 | 1.8 | 2.4 | 4 % |
-| lamiho-ultinova-pants | 8.2 | 2.8 | 3.6 | 4.9 | 1.7 | 2.3 | 7 % |
-| **together** | 89.8 | 34.0 | 39.1 | 60.2 | 22.0 | 25.9 | 5 % |
+| garment | processor: 0.8.4 | now | share | clock: 0.8.4 | now | of it bending |
+|---|---|---|---|---|---|---|
+| comfy-sweater | 4.5 | 2.7 | 58 % | 3.0 | 2.4 | 7 % |
+| hoodie | 7.1 | 3.4 | 48 % | 2.5 | 1.8 | 8 % |
+| suit-pants | 2.3 | 1.2 | 52 % | 3.9 | 1.8 | 5 % |
+| suit-vest | 5.9 | 2.8 | 48 % | 14.4 | 4.3 | 11 % |
+| onesie | 13.2 | 6.2 | 47 % | 14.9 | 3.9 | 12 % |
+| fishing-ultinova-jacket | 6.4 | 2.1 | 33 % | 8.6 | 3.4 | 5 % |
+| fishing-ultirex-shorts | 13.9 | 7.8 | 56 % | 7.5 | 4.4 | 7 % |
+| fashion-ultipaw-vest | 20.4 | 7.8 | 38 % | 14.7 | 6.0 | 12 % |
+| lamiho-ultipaw-pants | 6.8 | 3.0 | 45 % | 4.6 | 2.5 | 6 % |
+| **together** | 80.6 | 37.0 | 46 % | 74.2 | 30.5 | 9 % |
+
+Any two of the four runs give 38.2 to 39.1 s together, 47 to 49 % of 0.8.4: under half as a whole, not for each garment.
 
 Ten rounds of the drape in place of fourteen saved 5 % and gave some garments more creases: not taken. Not all of what the solver does
 is stable on `latex-catsuit` and `fishing-ultirex-shorts`: rounding alone moves some points by millimetres there (the same input still

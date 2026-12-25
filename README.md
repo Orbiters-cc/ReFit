@@ -1,6 +1,6 @@
 # ReFit
 
-## Unreleased
+## 0.9.0 — 2026-12-25
 
 - **One fit, an elastic one.** Clothing is fitted as one elastic surface held over the skin it covered, from coarse to fine:
   far fewer creases, spikes and stretched panels, less bare skin, and most pieces are fitted faster. Tufts, feathers and
@@ -30,7 +30,24 @@
 - **Skin stays covered at bent knees and elbows.** After the fit ReFit bends the avatar's joints and looks where skin comes out
   from under the clothing: behind a knee, on the seat, on thighs that pass into each other while standing. There the clothing is
   drawn into the hollow or lifted a little, so a crouch or a wide stance no longer shows bands and spots of bare skin. The report
-  says how much (`bending-covered`).
+  says how much (`bending-covered`), or why it did not look (`bending-not-covered`).
+- **Clothing already on the avatar follows it.** Refitted with a rebuilt armature, clothing worn under the avatar could keep
+  hanging on its own copy of the bones: sleeves and hood stayed where they were while the avatar moved. Clothing refitted onto
+  the avatar it is on now gets that avatar's weights too. Bones only the clothing has are kept.
+- **Low tips of chest fur** no longer come through a jacket made for another avatar.
+- **Damaged models no longer stop Unity or the whole fit.** A mesh with positions that are no numbers is refused with its name
+  (`mesh-broken`); it could hang Unity. A damaged blendshape is skipped with a warning (`blendshape-broken`, `blendshape-failed`) and
+  the rest is fitted. Bone weights on missing bones or not adding up to 1, triangles without area, and lines or points in a model are
+  dealt with.
+- Shapes added to clothing over another garment take that garment as it is worn with the shapes the clothing was made with.
+- **Known flaws.** What still shows on the 38 garments ReFit is tested with:
+  - small spots of skin in a deep crouch or squat: at the crotch and inner thighs of some trousers and shorts, a few specks at the
+    knees, elbows and armpits of others;
+  - a narrow crease in the groin of a tight one-piece, and a spot of skin at the back of its neck;
+  - the inner side of the fabric shows in two places of about 1 and 3 cm: at one ankle of a catsuit under ankle feathers, and behind
+    the zip pull of a fishing jacket, whose lining is made in front of the fabric there;
+  - the tip of a horn or a similar long part that the original body lacks can stay outside the clothing;
+  - parts of a loose lace can come up to 12 mm apart from each other when a body shape is on.
 
 ## 0.8.5 — 2026-12-23
 

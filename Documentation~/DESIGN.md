@@ -46,6 +46,9 @@ in `MCBIntegrationService`, not repeated in commission UI code.
    a seam the modelling tool split a hair apart otherwise opens once its sides move differently. Closed pieces touching
    (a chain's links) stay apart. The primary comparison uses
    default body surfaces. Each requested target frame is captured separately.
+   A snapshot (`MeshSnapshot`) has sound weights (none on a missing bone, adding up to 1) and the triangles of every submesh (quads
+   split, lines and points left out). Meshes and shapes with positions that are no numbers are refused or skipped before any
+   search meets them; a shape that fails later costs only itself.
 5. `SurfaceBindingSolver` binds welded clothing groups to source/target triangles using barycentric coordinates,
    distance falloff, normal and bone-region filtering. Relaxed correspondence is recorded in diagnostics.
    A clothing face turned towards the skin it covers (a lining, the inside of a strap) keeps that skin unless a
@@ -54,7 +57,7 @@ in `MCBIntegrationService`, not repeated in commission UI code.
    map to the target (`ChainPoint`) by nearest point where the bodies overlap within 1 cm, otherwise along the
    source normal onto faces turned the same way, unless that is over three times the nearest distance plus 2 cm.
    Bindings are reused across requested shapes; skin weights are matched on their own (Skin weights, below).
-6. Between two bodies (`registerBodies`), `ReFitBodyRegistration` lays the source body onto the target as one surface
+6. Between two bodies `ReFitBodyRegistration` lays the source body onto the target as one surface
    before any clothing point is matched. It starts where the skeletons put the source skin: each humanoid joint carried
    onto its counterpart, its segment turned onto the target's and scaled by their length ratio (half to double), each
    vertex blended through its skinning; the start is kept only when it brings the source at least 2 mm closer to the
@@ -130,8 +133,10 @@ body or the shapes it shows, or to sit closer or looser (Tightness), and shapes 
   of its skin, what it lacked as made and 4 mm. More is another limb, a mane, another layer.
 - **Short tips.** What still sticks out of the fit in small islands with the fabric closed around them (up to 3 cm high and 50 cm2
   wide: the tips of short fur) goes under it in a second drape, held out along the fabric's own way out: along the sides of a
-  spike it was pushed aside, and specks stayed. Longer fur comes through in one piece. Clothing resized onto the source is left
-  out: its islands are skin between the legs, and going over them bunched the crotch.
+  spike it was pushed aside, and specks stayed. Longer fur comes through in one piece. Of a part lying over the fabric (chest fur
+  that comes out at the neckline) the low tips standing in the fabric go under it as well, joined to more of the part by skin
+  less than 2 mm out or not; a small part lying on the fabric as a whole stays over it. For clothing resized onto the source only those parts are looked at: the islands of the body itself
+  are skin between the legs and under pockets; going over them bunched the crotch and opened the pockets.
 - **What is left is said.** Covered skin more than 3 mm through its own fabric after the last drape of the fit, or of a shape, is
   the warning `cloth-fit-limited`, with the distance to the fabric at the deepest place. Skin without fabric, past a hem or
   facing other skin (a hollow in the body), or on the inner side of the fabric (a thigh a shape pushes into the other) is not
@@ -249,6 +254,8 @@ armature and its outfit's links.
 
 Replacement builds one clothing skeleton from the clothing's required bone set. Matched transforms use target
 bone information; clothing-only hood, string and other extra chains remain attached to mapped parents.
+Clothing worn under the avatar has bones named like the avatar's: its own copy, and armatures of other clothing beside the
+avatar's, are never matched. Of several bones of one name the Animator's humanoid bone counts.
 Missing downstream deformation bones are not imported wholesale. Leaf visualization helpers use the nearest
 appropriate target child (shin after thigh, wrist after forearm), with original-clothing fallback; helpers are
 not added to the renderer's deforming bone list.
@@ -257,7 +264,8 @@ not added to the renderer's deforming bone list.
 
 Weights alone do not keep the skin covered while a joint bends, so the fitted clothing is looked at on the bent wearer and moved
 **at rest** where skin shows (`BendingCover`, `ReFitEngine.CoverBending`). The wearer takes two poses from its humanoid joints
-(all joints far bent, the shins under the wearer as in a crouch with the feet on the ground; legs apart with the arms forwards;
+(all joints far bent, the shins under the wearer and the back leant forwards 20 degrees, as in a crouch with the feet on the
+ground; legs apart with the arms forwards;
 half-bent joints and steps added time and nothing to see), the clothing
 follows with the weights it gets where it lies, and each triangle of skin that was covered at rest is looked at: bare when no
 fabric is met straight out of it and it is seen from at least three of nine directions past the body and the clothing. Skin
@@ -284,8 +292,10 @@ After the first round the fabric is weighed anew, and then no more, so the later
 takes the weights of the skin it lies on; raised, it keeps those of where it lay, for out of its own limb it would take the
 other's. Drawn into a hollow it may still lie millimetres under the skin when bent. That skin then asks it out by what shows and
 3 mm, along the way at rest that the fabric's own bones turn into the skin's bent normal (at a far bent knee the skin's normal at
-rest points elsewhere). Skin keeps both of its requests, in and out: with only the last one, fabric drawn in sprang back out. The report says how much was bare, moved and left (`bending-covered`). Clothing that is not fitted (on
-its own body) is not moved.
+rest points elsewhere). Skin keeps both of its requests, in and out: with only the last one, fabric drawn in sprang back out.
+
+The report says how much was bare, moved and left (`bending-covered`), skin that shows where nothing may be moved included, or
+why the clothing was not looked at (`bending-not-covered`: it keeps its own weights, or it is left as it lies on its own body).
 
 It is kept cheap: the weights are made once when nothing is moved, else twice; only skin worn at rest is looked at; most of it is still
 under the triangle of fabric that covered it, which takes no search; a pose where nothing shows is done after one look; the bent
@@ -420,7 +430,7 @@ integrity checking.
   the triangles that may be found when few are left (`SurfaceBvh.Build(snapshot, include)`), not the whole surface with
   a filter rejecting the rest.
 - Skip work whose result cannot change: the coverage regularization re-tests a limit only when one of its groups moved
-  since it was last met (same order, same arithmetic, identical output); inpainting skips parts with no known change.
+  since it was last met (same order, same arithmetic, identical output).
 - Record where the time goes inside the slow phases (`registration-timing`, `deformation-timing`, the fit's set-up
   and rounds, the coverage's build, passes and regularization) and measure before optimizing.
 - Judge a step by its processor time too, not only by the clock. A parallel loop over a few microseconds of work wakes every core

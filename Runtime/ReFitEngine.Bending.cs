@@ -9,12 +9,12 @@ namespace Orbiters.ReFit
     public partial class ReFitEngine
     {
         // The poses the fit is looked at in, degrees: thighs raised (forwards) and turned out, knees and elbows bent, upper arms
-        // lowered and brought forwards; left, then right. All joints far bent;
+        // lowered and brought forwards; left, then right. All joints far bent and the back leant forwards, which folds the belly;
         // and legs apart with the arms forwards.
-        private static readonly (bool deep, (float raise, float outwards, float knee, float elbow, float lower, float forwards) left, (float, float, float, float, float, float) right)[] WearerPoses =
+        private static readonly (bool deep, float lean, (float raise, float outwards, float knee, float elbow, float lower, float forwards) left, (float, float, float, float, float, float) right)[] WearerPoses =
         {
-            (true, (75f, 25f, 100f, 120f, 0f, 0f), (75f, 25f, 100f, 120f, 0f, 0f)),
-            (false, (0f, 35f, 0f, 0f, 0f, 80f), (0f, 35f, 0f, 0f, 0f, 80f)),
+            (true, 20f, (75f, 25f, 100f, 120f, 0f, 0f), (75f, 25f, 100f, 120f, 0f, 0f)),
+            (false, 0f, (0f, 35f, 0f, 0f, 0f, 80f), (0f, 35f, 0f, 0f, 0f, 80f)),
         };
 
         // The target in each of the poses: how its body's bones and, following them, the clothing's move.
@@ -37,11 +37,12 @@ namespace Orbiters.ReFit
             }
 
             var bends = new List<BendingCover.Bend>();
-            foreach (var (deep, left, right) in WearerPoses)
+            foreach (var (deep, lean, left, right) in WearerPoses)
             {
                 var turns = new Dictionary<Transform, Quaternion>();
                 Limbs(true, left);
                 Limbs(false, right);
+                if (Bone(HumanBodyBones.Spine) is Transform spine) turns[spine] = Towards(root.up, root.forward, lean);
                 if (turns.Count == 0) return bends;
                 var moves = new Dictionary<Transform, Matrix4x4>();
                 Matrix4x4 Move(Transform bone)

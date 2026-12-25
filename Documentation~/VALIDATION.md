@@ -1,8 +1,61 @@
 # Validation Records
 
-## Unreleased: Bent Joints, Size, Tightness and Speed (revision 26)
+## 0.9.0: Bent Joints, Size, Tightness and Speed (revision 26)
 
-@@SUITE@@
+**The suite.** Final state (3a22492, `r12`) against 0.8.4 and `r8` (the elastic fit before its weights and bent joints), 38 garments. The
+suits of all three with the avatar where they are worn. `fbx` is a model with a 5 m tube and a horn, no clothing, and rules the sums of
+skin; so they stand with and without it.
+
+| | 0.8.4 | r8 | now | without `fbx`: 0.8.4 | r8 | now |
+|---|---|---|---|---|---|---|
+| skin just under or through the fabric, cm2 (seenPoke) | 4781 | 8190 | 3467 | 2083 | 1862 | 1681 |
+| bare skin at any depth, cm2 (seenThrough) | 3564 | 2472 | 1797 | 3024 | 1407 | 1422 |
+| creases, cm (seenCrease) | 10207 | 1500 | 1761 | 9768 | 1500 | 1739 |
+| stretched fabric, cm2 (seenStretch) | 58127 | 23083 | 31050 | 56826 | 23083 | 24120 |
+| bare skin (seenBare) | 16824 | 5284 | 5526 | 16824 | 5284 | 5526 |
+| flaws with the shapes on (seenShape) | 10531 | 4182 | 4173 | 10531 | 4182 | 4173 |
+| restSpikes | 7979 | 2651 | 2633 | 7834 | 2591 | 2538 |
+| restReversed | 6129 | 695 | 737 | 6129 | 695 | 737 |
+| restStretched | 25460 | 3549 | 3833 | 25450 | 3549 | 3814 |
+| rest3mm | 10083 | 13713 | 13851 | 10056 | 13649 | 13808 |
+| crouch3mm | 25068 | 27894 | 18864 | 25041 | 27830 | 18821 |
+| spread3mm | 14834 | 20959 | 13749 | 14807 | 20895 | 13706 |
+| shape3mm | 8733 | 11261 | 11202 | 8733 | 11261 | 11202 |
+| motionAdded | 87259 | 96365 | 49842 | 87259 | 96365 | 49842 |
+| weightTears | 877 | 836 | 2452 | 749 | 708 | 2452 |
+
+Without the five suits as well, seenPoke is 2083, 1855 and 1677, seenThrough 3024, 1406 and 1419, crouch3mm 23742, 27397 and 17423.
+
+- Worse than 0.8.4: rest3mm and shape3mm (clothing that hung off the body lies on it now, see revision 25 below), weightTears (weights of
+  the skin change where the skin's do), and by garment `suit-pants` crouch3mm 251 to 774 and spread3mm 100 to 146, `suit-vest`
+  seenStretch 125 to 198.
+- `latex-catsuit` 116 to 148 cm2 and `latex-legs` 51 to 84 cm2 seenThrough against the commit before the last changes (0.8.4: 140 and
+  126): ankle feathers that lie over the hem. At one ankle of `latex-catsuit` the hem is pushed out over them, and about 1 cm of its
+  inner side shows. Left as it is.
+- Damaged models and mirrored avatars (`ReFitDamagedInputTests`) came after the suite, in 346e407 and 1ec854d. Nine garments run again with
+  them (`onesie`, `hoodie`, `suit-pants`, `latex-catsuit`, `comfy-sweater`, `rex-jacket`, `fishing-ultirex-shirt`, `fashion-ultipaw-jacket`,
+  `lamiho-ultipaw-pants`) gave the same bits in every vertex and the same metrics, with shapes and poses.
+- An avatar mirrored by a negative scale, in clothing that is not, had 254 of 3888 points inside the leg (none in 0.8.5): 0 now, with
+  the bits of the plain one. Up to 1 km from the origin a fit differs by .04 mm at most, at 10 km by .4 mm (0.8.5: .06 and .9).
+
+**Skin that a pose bares.** Skin covered at rest and bare in the pose, cm2 on a body of 1.8 m, all garments, with the clothing as the engine
+poses it. `r10` is the state before the clothing under the avatar and the leant back (below); part of the hoodie's 3230 in its
+squat was the harness placing bones wrongly.
+
+| | 0.8.4 | r8 | r10 | now |
+|---|---|---|---|---|
+| crouch | 9356 | 10118 | 1409 | 1056 |
+| squat (back leant) | 13156 | 13987 | 5263 | 1760 |
+| legs spread | 1779 | 2930 | 984 | 915 |
+| knees and hips bent | 7873 | 8662 | 1085 | 785 |
+| `onesie`: crouch, squat | 5058, 4678 | 6036, 5374 | 8, 85 | 8, 85 |
+| `hoodie`: crouch, squat | 321, 3119 | 261, 3404 | 124, 3230 | 124, 254 |
+| `suit-pants`: crouch, squat | 463, 524 | 472, 537 | 446, 505 | 118, 129 |
+
+Up against 0.8.4 by more than 5 cm2: `suit-jacket` crouch 35 to 65 and bent 12 to 38, `fishing-ultirex-jacket` squat 41 to 75, `rex-jacket` squat
+31 to 46, `fishing-ultirex-shirt` crouch 9 to 24, `latex-sleevetop`, `comfy-sweater`, `comfy-tanktop`, `rex-jacket` bent by 5 to 9. Skin seen only through the inner
+side of fabric, summed over the garments: rest 19 cm2 in 0.8.4, 18 now (28 as made); crouch 48 and 29, squat 43 and 35, spread 48 and 24,
+bent 13 and 29.
 **Skin at bent joints.** The bands of bare skin under the onesie's knees did not come from its weights: with the skin's weights straight
 under each point, not evened out at all, 305 of 436 cm2 stayed bare. The leg is digitigrade: behind the knee the onesie spans a deep
 crease with 3 cm of air, and in the crouch the skin deep in it gets ahead of the fabric. The ovals on the Ultinova's inner thighs are
@@ -13,23 +66,65 @@ fabric at the middle of two thighs that pass into each other by 2 cm. `BendingCo
 - The bent wearer's shins go under it, as in the suite's crouch. Splayed with the thighs, the pose missed the last patch at the knee.
 - Tried and dropped: weights corrected in the bent poses (tore the crotch and the crease); weights from the skin straight under each
   point; less evening out; drawing the fabric in at the groin (pulled the front of the crotch 97 mm); spreading the moves by
-  averaging over neighbours instead of the elastic solve (ragged hems); more than two rounds; new weights for raised fabric (it
-  took the other leg's).
+  averaging over neighbours instead of the elastic solve (ragged hems); a fourth round; new weights for raised fabric (it took the
+  other leg's); the suite's squat as one more pose; raising fabric near its ends where it may not be drawn in (nothing gained).
+- **The onesie's knees** still showed 53 cm2 in the crouch after two rounds, for three reasons: the pass looked with weights the
+  garment did not get in the end, fabric drawn into the hollow could not be let out again, and the way out at rest is not the way out
+  of a far bent knee. Now 8 cm2 (0.8.4: 5058). The groin keeps a crease of about 19 cm2 that is not seen from outside.
+- **Hems** modelled as a fold had no open edge and were drawn in with the hollow, up to 9.6 mm; a fold counts as an end now.
+- **The back leans** 20 degrees in the deep pose. No garment changes for the worse beyond 5 cm2 in any pose;
+  `fashion-ultipaw-vest` 38 to 18 cm2 in the squat. The squat's spots on `fishing-ultinova-shorts` (inner thighs) and
+  `lamiho-ultipaw-pants` (crotch) stay.
+- The pass's shins stay under the thighs, the suite's crouch splays them: a slit of 4 cm2 at the inner knee of `suit-pants` shows in
+  the suite only, and is left.
+
+**Clothing beside its body.** The five `suit-*` cases measured clothing a metre beside its avatar (the prefab's root stands at x = -1),
+and so read as perfect in every table below. They are placed where they are worn, and a case with less than half of the clothing near
+its body now ends the replay with an error (`RequireWorn`). All figures of the suits before this section are void.
+
+**Clothing under the avatar.** Two faults the corrected cases showed. Clothing refitted onto the avatar it is worn on was staged as part
+of the source: no new weights, and no look at bent joints, without a word (`suit-*`). With a rebuilt armature, bones were matched to
+the clothing's own copy under the avatar: 72 % of the weight of `hoodie` (arms, elbows, shoulders, hood) followed bones nothing moves.
+The harness also put bones only the clothing has where the clothing had them, not where ReFit places them.
+
+**Chest fur.** `fishing-ultinova-jacket`: tips of the chest fur, one part that lies over the jacket at the neckline, came 3 to
+16 mm through its chest and straps. They are covered now. Lowering the islands of the body itself as
+well opened `fishing-ultipaw-shorts` and `fishing-ultinova-shorts` at the back pocket: not done.
+
+**A lining over the outer side.** Behind the zip pull of the same jacket the lining lies 2 to 5 mm over the outer side, about 3 cm wide. It is
+made so: on the original avatar chest fur covers the place. Tried and dropped: holding the outer side over the lining in the solve (it
+closed the place, but bent the waistband of `fishing-ultipaw-shorts` and sank zip pulls and buckles), and moving it out after the fit
+only where a lining made behind it lies open (true to the original, so it leaves this place, and what it moved elsewhere was no lining
+anyone saw).
 
 **Size.** Every body is fitted at the size of a person. A sleeve and its body scaled by .4, 1 and 3 give the same fit up to the scale
-within .2 mm at a person's size (`ReFitSizeTests`). `fbx`, 5.2 m tall, still does not go round its horn: its seenPoke reads 0 (6328 in
-`r8`) because the measure counts skin up to 12 mm over the fabric and the horn stands farther out. By depth it is hardly better:
-64 to 52 points more than 3 mm inside, the deepest 99 mm as before. Read seenPoke without `fbx`.
+within .2 mm at a person's size (`ReFitSizeTests`).
+
+**The horn of `fbx`** is a part the source lacks, and stands far out of the tube. seenPoke counts skin within 12 mm of the fabric only, so
+it read 0 there while most of the horn was bare; `seenThrough` counts bare skin at any depth, at a person's size. Fabric now moves out
+of such a part from up to 40 cm, turned up to 60 degrees, and slides by .7 of the way:
+
+| | bare skin, cm2 | rim pulled down, mm | mean error of the test |
+|---|---|---|---|
+| suite case, `r8` | 926 | 18 | .0116 |
+| suite case, now | 353 | 19 | .0105 |
+| FBX test (v1, v2), tube untouched | | | .0150 |
+| FBX test, `r8` | 411 | 5 | .0133 |
+| FBX test, now | 314 | 8 | .0256 |
+
+The tests stay red (limit .01): the mean compares every vertex with one hand-made answer, and moving more of the tube to cover the horn
+takes it farther from that. Turned up to 73 degrees it covered more (315 and 97 cm2) but left a notch
+at the seat of `onesie`. The tip of the horn is a known limit; read seenPoke with and without `fbx`.
 
 **Tightness.** Median room between the clothing and the skin, mm:
 
 | garment | 0 | .5 (as made) | .9 |
 |---|---|---|---|
-| comfy-sweater | 15.5 | 11.4 | 9.7 |
-| fashion-ultipaw-jacket over its vest | 35.7 | 30.1 | 23.7 |
+| comfy-sweater | 15.5 | 11.4 | 9.9 |
+| fashion-ultipaw-jacket over its vest | 35.7 | 30.0 | 23.7 |
 | fishing-ultipaw-shorts | 18.1 | 14.0 | 12.4 |
-| latex-catsuit | 7.2 | 4.5 | 3.4 |
-| onesie | 11.5 | 10.0 | 8.4 |
+| latex-catsuit | 7.1 | 4.6 | 3.3 |
+| onesie | 11.6 | 10.1 | 8.4 |
 
 **One bad shape.** 0.8.5 refused whole fits (`tube-geometry-invalid`) when a followed shape ruined closed tubes or loose parts. Fitted with
 every shape of the body asked for, in both modes: `classy-chain` (156 shapes), `latex-collar` (195), `latex-corset` (195), `rex-jacket`
@@ -54,7 +149,7 @@ Ten rounds of the drape in place of fourteen saved 5 % and gave some garments mo
 is stable on `latex-catsuit` and `fishing-ultirex-shorts`: rounding alone moves some points by millimetres there (the same input still
 gives the same bits), so compare sums of metrics, not vertices.
 
-## Unreleased: Skin Weights Are Those of the Skin Under the Clothing (revision 26)
+## 0.9.0: Skin Weights Are Those of the Skin Under the Clothing (revision 26)
 
 38 regression cases, before → after. Crouch and spread: clothing points over 3 mm in the body. motionAdded: covered skin
 vertices that come through in the motion check and do not at rest.
@@ -88,7 +183,7 @@ All cases but the suits: crouch 21331 → 17010 (in the skin the fabric lies on:
 - What was left, fabric that rests inside the body between the Ultinova's thighs and the onesie's band over the knees, is covered
   by the section above.
 
-## Unreleased: The Cloth Fit Is One Elastic Solve (revision 25)
+## 0.9.0: The Cloth Fit Is One Elastic Solve (revision 25)
 
 One constrained elastic solve (DESIGN.md) fits the clothing, its layers and every shape. The push and smooth passes, the cover over a
 larger body, Fix clipping and their settings are deleted. Regression suite, 38 cases, 0.8.4 (`base3`) against `r8` (3d033a2):
@@ -112,7 +207,7 @@ larger body, Fix clipping and their settings are deleted. Regression suite, 38 c
 
 Skin through the fabric without the `fbx` test model goes from 2083 to 1855 cm2. `fbx` itself goes from 2698 to 6328: its tube no longer
 lies in torn strips across the horn, and does not go round it either; the model is 5.2 m tall and the solve's reaches are those of a
-person (at human size the same solve goes round it: 340 cm2 at a third of the size).
+person.
 
 More fabric points count as inside the skin at rest and in a crouch, mostly because clothing that hung beside the body or was torn
 now lies on it. Per garment:

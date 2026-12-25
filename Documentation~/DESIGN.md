@@ -47,7 +47,7 @@ in `MCBIntegrationService`, not repeated in commission UI code.
    (a chain's links) stay apart. The primary comparison uses
    default body surfaces. Each requested target frame is captured separately.
    A snapshot (`MeshSnapshot`) has sound weights (none on a missing bone, adding up to 1) and the triangles of every submesh (quads
-   split, lines and points left out). Meshes and shapes with positions that are no numbers are refused or skipped before any
+   split, lines and points left out; corners in the order that faces outwards, also under a negative scale). Meshes and shapes with positions that are no numbers are refused or skipped before any
    search meets them; a shape that fails later costs only itself.
 5. `SurfaceBindingSolver` binds welded clothing groups to source/target triangles using barycentric coordinates,
    distance falloff, normal and bone-region filtering. Relaxed correspondence is recorded in diagnostics.

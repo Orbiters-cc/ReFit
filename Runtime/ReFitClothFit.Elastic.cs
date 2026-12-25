@@ -71,13 +71,17 @@ namespace Orbiters.ReFit
         // A part of the body is new where the source has less than this share of it; a thin new one standing out of the fabric less
         // than LowPart is covered. How far off its side of a part lying over it the fabric is looked for.
         // One the skin of the source's own trunk lies on over more than PlateArea (a chest plate with feathers at its rim) is body.
-        private const float KnownShare = .5f, LowPart = .015f, LowIsland = .03f, LowCovered = .016f, LowWide = .005f, TipArea = 2e-4f, PlateArea = .01f, OverReach = .05f;
+        private const float KnownShare = .5f, LowPart = .015f, LowIsland = .03f, LowRidge = .002f, LowCovered = .016f, LowWide = .005f, TipArea = 2e-4f, PlateArea = .01f, OverReach = .05f;
         // At tightness 1 the fabric gives up this share of the room it has over its least, TightMost of it at most; at 0 it takes
         // LooseMore. The change of room is evened out over this many neighbours, so hems and folds keep their shape.
         private const float TightShare = .85f, TightMost = .02f, LooseMore = .008f;
         private const int RoomPasses = 12;
         // Fabric lying on other fabric of the clothing within this moves with it.
         private const float TieReach = .012f;
+        // Lined fabric keeps up to this much between its sides. Which one is outer: by the skin's ways out, evened out over this many
+        // neighbours.
+        private const float LinedMost = .002f;
+        private const int LinedPasses = 12;
         // Resized clothing covers the skin that came through it farther than this along the fabric from its hems.
         private const float HemBand = .01f;
 
@@ -122,6 +126,9 @@ namespace Orbiters.ReFit
 
         private struct Cover { public int a, b, c; public Vector3 bary; }
 
+        // Two sides of lined fabric: the outer one stays this far over the inner one, out of the skin beneath them.
+        private struct Lined { public Cover over, under; public Vector3 outward; public float room, area; }
+
         private ReFitElasticCloth follow, elastic, fine;
         private List<ReFitElasticCloth.Tie> ties;
         /// <summary>The clothing as an elastic surface that gives way over about 3 cm.</summary>
@@ -131,6 +138,7 @@ namespace Orbiters.ReFit
             for (int g = 0; g < groupCount; g++) held[g] = 1f;
             return new ReFitElasticCloth(authored, groupTriangles, adjacency, held, ties.FindAll(tied), FineReach);
         }
+        private Lined[] lined;
         private FabricPoint[] points;
         private MeshBvh solidIndex;
         private float[] skinArea, skinGap, skinLack, skinOff, shapeGaps, shapeLack;
@@ -177,6 +185,7 @@ namespace Orbiters.ReFit
             elastic = new ReFitElasticCloth(authored, groupTriangles, adjacency, trust, ties, WideReach);
             this.ties = ties;
             fine = Fabric(_ => true);
+            lined = LinedFabric(authoredSurface, authoredIndex);
             for (int i = 0; i < points.Length; i++)
             {
                 if (points[i].a == points[i].b) points[i].area = (float)elastic.area[points[i].a];
@@ -228,6 +237,30 @@ namespace Orbiters.ReFit
             var ties = new List<ReFitElasticCloth.Tie>();
             foreach (var tie in found) if (tie.strength > 0f) ties.Add(tie);
             return ties;
+        }
+
+        // The points of fabric lying back to back with other fabric of the clothing (a lining, a turned-over edge), as made. The outer
+        // side is the one that faces out of the skin around, not just of the nearest: that may be fluff the fabric is sunk in.
+        private Lined[] LinedFabric(MeshSnapshot surface, MeshBvh index)
+        {
+            var around = new Vector3[groupCount];
+            foreach (var p in points) if (p.a == p.b) around[p.a] = p.madeOut;
+            DeltaField.Smooth(around, graph, LinedPasses, 1f);
+            var pairs = new Lined[groupCount];
+            Parallel.For(0, groupCount, g =>
+            {
+                var facing = surface.worldNormals[g];
+                float outer = Vector3.Dot(facing, around[g].normalized);
+                if (Mathf.Abs(outer) < Facing) return;
+                var back = index.ClosestPoint(authored[g], TieReach, SurfaceRules.Facing(surface.FaceNormals, -facing, .5f));
+                if (!back.Found) return;
+                Cover self = new Cover { a = g, b = g, c = g, bary = new Vector3(1f, 0f, 0f) }, other = Covering(back);
+                float thick = Vector3.Dot(authored[g] - back.Position, facing);
+                if (thick <= 0f || other.a == g || other.b == g || other.c == g) return;
+                pairs[g] = new Lined { over = outer > 0f ? self : other, under = outer > 0f ? other : self, outward = outer > 0f ? facing : -facing,
+                    room = Mathf.Min(thick, LinedMost), area = (float)elastic.area[g] };
+            });
+            return Array.FindAll(pairs, pair => pair.room > 0f);
         }
 
         // The patch of the body's own skin each small piece lies on by itself (the link of a chain), whichever way its points face;
@@ -662,6 +695,7 @@ namespace Orbiters.ReFit
             var fabricContacts = new ReFitElasticCloth.Contact[points.Length];
             var skinContacts = new ReFitElasticCloth.Contact[candidates.Length];
             var overContacts = new ReFitElasticCloth.Contact[overSkin.Length];
+            var linedContacts = new ReFitElasticCloth.Contact[lined.Length];
             var held = new bool[candidates.Length];
             var planes = new List<ReFitElasticCloth.Contact>();
             long queryMs = 0, solveMs = 0;
@@ -814,6 +848,15 @@ namespace Orbiters.ReFit
                     var on = Covering(above);
                     overContacts[k] = Hold(on.a, on.b, on.c, on.bary, normal, Vector3.Dot(skin, normal) + overRoom[k], skinArea[overSkin[k]]);
                 });
+                // The skin holds out the side of lined fabric next to it; that side, the other.
+                Parallel.For(0, lined.Length, k =>
+                {
+                    ref var pair = ref lined[k];
+                    linedContacts[k].weight = 0f;
+                    var under = At(position, pair.under);
+                    if (Vector3.Dot(At(position, pair.over) - under, pair.outward) >= pair.room + Nearby) return;
+                    linedContacts[k] = Hold(pair.over.a, pair.over.b, pair.over.c, pair.over.bary, pair.outward, Vector3.Dot(under, pair.outward) + pair.room, pair.area);
+                });
                 planes.Clear();
                 wanting = 0;
                 lacking = 0;
@@ -821,6 +864,7 @@ namespace Orbiters.ReFit
                 Collect(fabricContacts);
                 Collect(skinContacts);
                 Collect(overContacts);
+                Collect(linedContacts);
                 return most;
 
                 void Collect(ReFitElasticCloth.Contact[] found)
@@ -1062,18 +1106,23 @@ namespace Orbiters.ReFit
             return any;
         }
 
-        // Skin of the body itself (no part of its own) sticking out of the fitted fabric in small islands, all of each no higher than
-        // LowIsland and the fabric closed around it. Higher ones (a tuft of a mane) come through whole, and covered skin farther out
-        // than LowCovered lies in a fold. Their normals become the fabric's: it goes over the sides of a tip, not off them.
-        private HashSet<int> LowIslands(MeshSnapshot body, Vector3[] basis, Vector3[] move, bool[] covered, bool[] main, bool[] head, bool[] hidden, bool[] enclosed, float[] hem, Vector3[] normals)
+        // Skin sticking out of the fitted fabric in small islands, all of each no higher than LowIsland and the fabric closed around it:
+        // of the body itself (clothing resized onto the source went around that) and of the parts lying over the fabric. Higher ones
+        // (a tuft of a mane) come through whole, and covered skin farther out than LowCovered lies in a fold. Their normals become the
+        // fabric's: it goes over the sides of a tip, not off them. Lowered: the skin of parts over the fabric that is now under it.
+        private HashSet<int> LowIslands(MeshSnapshot body, Vector3[] basis, Vector3[] move, bool[] covered, bool[] main, List<List<int>> parts, List<int> over,
+            bool[] head, bool[] hidden, bool[] enclosed, float[] hem, Vector3[] normals, out HashSet<int> lowered)
         {
+            lowered = new HashSet<int>();
             var surface = MeshSnapshot.FromWorld(basis.Select((p, g) => p + move[g]).ToArray(), groupTriangles, true);
             var index = MeshSnapshot.BuildIndex(surface);
             var height = new float[body.worldVertices.Length];
             var up = new Vector3[height.Length];
+            var looked = resized ? new bool[main.Length] : (bool[])main.Clone();
+            foreach (int v in over) looked[v] = true;
             Parallel.For(0, height.Length, v =>
             {
-                if (!main[v] || hidden != null && hidden[v] || enclosed[v]) return;
+                if (!looked[v] || hidden != null && hidden[v] || enclosed[v]) return;
                 var hit = index.ClosestPoint(body.worldVertices[v], CoverReach);
                 int t = hit.TriangleOrNone * 3;
                 if (head[v] || !hit.Found || hem[groupTriangles[t]] * hit.Bary.x + hem[groupTriangles[t + 1]] * hit.Bary.y + hem[groupTriangles[t + 2]] * hit.Bary.z < HemBand)
@@ -1082,25 +1131,37 @@ namespace Orbiters.ReFit
                 else if (Vector3.Dot(body.worldVertices[v] - hit.Position, up[v] = surface.BaryNormal(hit.TriangleOrNone, hit.Bary)) > 0f)
                     height[v] = !index.Ray(body.worldVertices[v], up[v], CoverReach, true, SurfaceRules.Facing(surface.FaceNormals, up[v], -1f)).Found ? hit.Distance : covered[v] ? 0f : float.PositiveInfinity;
             });
-            var root = Enumerable.Range(0, height.Length).ToArray();
-            int Find(int x) { while (root[x] != x) x = root[x] = root[root[x]]; return x; }
-            void Join(int a, int b) { if (height[a] > 0f && height[b] > 0f) root[Find(a)] = Find(b); }
-            var at = new Dictionary<Vector3, int>();
-            for (int v = 0; v < height.Length; v++)
-                if (height[v] > 0f && !at.TryAdd(body.worldVertices[v], v)) Join(v, at[body.worldVertices[v]]);
-            for (int t = 0; t + 2 < body.triangles.Length; t += 3)
-            {
-                Join(body.triangles[t], body.triangles[t + 1]);
-                Join(body.triangles[t + 1], body.triangles[t + 2]);
-                Join(body.triangles[t + 2], body.triangles[t]);
-            }
-            float[] most = new float[height.Length], wide = new float[height.Length];
-            for (int v = 0; v < height.Length; v++)
-                if (height[v] > 0f) { int r = Find(v); most[r] = covered[v] && height[v] > LowCovered ? float.PositiveInfinity : Mathf.Max(most[r], height[v]); wide[r] += skinArea[v]; }
             var low = new HashSet<int>();
-            for (int v = 0; v < height.Length; v++)
-                if (height[v] > 0f && most[Find(v)] <= LowIsland && most[Find(v)] > MinClearance && wide[Find(v)] <= LowWide) { low.Add(v); normals[v] = up[v]; }
+            Islands(0f);
+            // Tips of a part joined to more of it by skin that hardly comes out are looked at by themselves too.
+            for (int v = 0; v < looked.Length; v++) if (main[v]) height[v] = 0f;
+            Islands(LowRidge);
+            // Of a part over the fabric, what lies under it by now and the low tips it left standing out go under it.
+            foreach (var part in parts)
+                if (!main[part[0]] && looked[part[0]] && part.Exists(low.Contains))
+                    foreach (int v in part) if (height[v] <= 0f || low.Contains(v)) lowered.Add(v);
             return low;
+
+            void Islands(float least)
+            {
+                var root = Enumerable.Range(0, height.Length).ToArray();
+                int Find(int x) { while (root[x] != x) x = root[x] = root[root[x]]; return x; }
+                void Join(int a, int b) { if (height[a] > least && height[b] > least) root[Find(a)] = Find(b); }
+                var at = new Dictionary<Vector3, int>();
+                for (int v = 0; v < height.Length; v++)
+                    if (height[v] > least && !at.TryAdd(body.worldVertices[v], v)) Join(v, at[body.worldVertices[v]]);
+                for (int t = 0; t + 2 < body.triangles.Length; t += 3)
+                {
+                    Join(body.triangles[t], body.triangles[t + 1]);
+                    Join(body.triangles[t + 1], body.triangles[t + 2]);
+                    Join(body.triangles[t + 2], body.triangles[t]);
+                }
+                float[] most = new float[height.Length], wide = new float[height.Length];
+                for (int v = 0; v < height.Length; v++)
+                    if (height[v] > least) { int r = Find(v); most[r] = covered[v] && height[v] > LowCovered ? float.PositiveInfinity : Mathf.Max(most[r], height[v]); wide[r] += skinArea[v]; }
+                for (int v = 0; v < height.Length; v++)
+                    if (height[v] > least && most[Find(v)] <= LowIsland && most[Find(v)] > MinClearance && wide[Find(v)] <= LowWide) { low.Add(v); normals[v] = up[v]; }
+            }
         }
 
         // The way from the skin of each part over the fabric to the fabric beneath it (out of its underside, into its upper side), and

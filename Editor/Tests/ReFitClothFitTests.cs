@@ -285,6 +285,40 @@ namespace Orbiters.ReFit.Editor.Tests
             Assert.That(Out(.06f), Is.GreaterThan(.04f), "A long one comes through whole.");
         }
 
+        [Test]
+        public void ALowTipOfAPartLyingOverTheFabricGoesUnderIt()
+        {
+            // A mane lies over the fabric but for a hand's width, where it lies on the skin under it; there the target's has a tip.
+            var middle = new Vector3(.025f, .425f, 0f);
+            float Off(Vector3 p) => new Vector2(p.x - middle.x, p.y - middle.y).magnitude;
+            var body = Sheet(97, 0f);
+            MeshSnapshot Maned(float tip)
+            {
+                var mane = Sheet(65, 0f).worldVertices.Select(p => middle + (p - new Vector3(0f, .45f, 0f)) * .7f).Select(p => p + Vector3.forward * (Mathf.Lerp(.0005f, .02f, (Off(p) - .045f) / .02f) + Peak(p, tip, .00006f)));
+                return MeshSnapshot.FromWorld(body.worldVertices.Concat(mane).ToArray(), body.triangles.Concat(Sheet(65, 0f).triangles.Select(v => v + body.worldVertices.Length)).ToArray(), true);
+            }
+            var (source, target) = (Maned(0f), Maned(.012f));
+            var cloth = Sheet(33, .005f);
+            var fitted = Fitted(cloth, Fit(source, cloth, target, true, out _));
+            Assert.That(LeastRoomOver(target.worldVertices.Skip(body.worldVertices.Length).Where(p => Off(p) < .02f), fitted, cloth), Is.GreaterThan(-.0005f), "The tip is under the fabric.");
+            Assert.That(fitted.Where(p => Off(p) > .075f && Off(p) < .1f).Max(p => p.z), Is.LessThan(.02f), "The rest of the mane still lies over it.");
+        }
+
+        [Test]
+        public void TheOuterSideOfLinedFabricStaysOverItsLining()
+        {
+            // A jacket's front: the outer side faces out, a finer lining 4 mm beneath it faces the skin, which comes through both.
+            var flat = Sheet(65, 0f);
+            var body = MeshSnapshot.FromWorld(flat.worldVertices.Select(p => p + Vector3.forward * Peak(p, .03f, .0012f)).ToArray(), flat.triangles, true);
+            MeshSnapshot outer = Sheet(9, .009f), lining = Sheet(65, .005f);
+            var cloth = MeshSnapshot.FromWorld(outer.worldVertices.Concat(lining.worldVertices).ToArray(),
+                outer.triangles.Concat(lining.triangles.Reverse().Select(v => v + outer.worldVertices.Length)).ToArray(), true);
+            var fitted = Fitted(cloth, Fit(body, cloth, body, true, out _));
+            var at = cloth.groupOfVertex.Select(g => fitted[g]).ToArray();
+            var over = MeshSnapshot.FromWorld(at.Take(outer.worldVertices.Length).ToArray(), outer.triangles, true);
+            Assert.That(LeastRoomOver(at.Skip(outer.worldVertices.Length), over.worldVertices, over), Is.GreaterThan(.0003f));
+        }
+
         private static float Peak(Vector3 p, float height, float width = .00018f) => height * Mathf.Exp(-((p.x - .025f) * (p.x - .025f) + (p.y - .425f) * (p.y - .425f)) / width);
 
         private static float LeastRoomOver(IEnumerable<Vector3> skin, Vector3[] fitted, MeshSnapshot cloth)

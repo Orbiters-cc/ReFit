@@ -347,10 +347,10 @@ namespace Orbiters.ReFit
             if (resting) return null;
             double[] begun = null;
             var fit = Draped(.4f, .9f);
-            if (wrapping || resized) return Checked(fit);
+            if (wrapping) return Checked(fit);
             // 4. What still sticks out of it a little (the tips of short fur) goes under it too.
             var normals = (Vector3[])target.worldNormals.Clone();
-            var low = LowIslands(target, authored, fit, covered, main, head, hidden, enclosed, hem ?? HemDistance(), normals);
+            var low = LowIslands(target, authored, fit, covered, main, parts, over, head, hidden, enclosed, hem ?? HemDistance(), normals, out var lowered);
             if (low.Count == 0) return Checked(fit);
             grown ??= new bool[targetCount];
             raised ??= new Vector3[groupCount];
@@ -359,6 +359,11 @@ namespace Orbiters.ReFit
             target = new MeshSnapshot { worldVertices = target.worldVertices, worldNormals = normals, triangles = target.triangles, hiddenTriangles = target.hiddenTriangles };
             target.CacheFaceNormals();
             BuildSolid(target, main, beside, enclosed);
+            if (lowered.Count > 0)
+            {
+                overSkin = over.FindAll(v => !lowered.Contains(v)).ToArray();
+                OverRooms(target);
+            }
             candidateList.RemoveAll(low.Contains);
             candidateList.AddRange(low);
             candidates = SkinGaps(candidateList.ToArray(), counterpartPoint, counterpartNormal, sunk, authoredSurface, authoredIndex, 0f, grown, target, startSurface, startIndex);

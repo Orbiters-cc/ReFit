@@ -38,7 +38,7 @@ namespace Orbiters.ReFit
             var mesh = renderer.sharedMesh;
             hash.Append(mesh.vertices);
             hash.Append(mesh.normals);
-            hash.Append(mesh.triangles);
+            hash.Append(MeshSnapshot.GetAllTriangles(mesh));
             hash.Append(mesh.boneWeights);
             hash.Append(mesh.bindposes);
             var matrix = renderer.transform.localToWorldMatrix;

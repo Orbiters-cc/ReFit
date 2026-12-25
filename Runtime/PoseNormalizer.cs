@@ -64,10 +64,6 @@ namespace Orbiters.ReFit
         public float size = 1f;
         /// <summary>Uniform scale applied to the source side so it matches the target size.</summary>
         public float appliedScale = 1f;
-        /// <summary>Always false: ReFit preserves authored pose during staging. Kept for diagnostics compatibility.</summary>
-        public bool sourceNeutralPoseApplied;
-        /// <summary>Always false: ReFit preserves authored pose during staging. Kept for diagnostics compatibility.</summary>
-        public bool targetNeutralPoseApplied;
         /// <summary>The real object the asset paths are relative to (asset hierarchy root, or the avatar carrying it).</summary>
         public GameObject realAssetObject;
         /// <summary>Child-index path of the asset renderer inside <see cref="realAssetObject"/>.</summary>
@@ -108,6 +104,15 @@ namespace Orbiters.ReFit
                     stage.Dispose();
                     return null;
                 }
+
+                foreach (var renderer in new[] { stage.assetRenderer, stage.targetBody, stage.sourceBody })
+                    if (!MeshSnapshot.Usable(MeshSnapshot.SkinnedPositions(renderer, null)))
+                    {
+                        report.Error("mesh-broken", $"'{renderer.name}' cannot be fitted: positions of its mesh '{renderer.sharedMesh.name}', of a blendshape it shows or of its " +
+                                                    "bones are no numbers. Import or export the model again.");
+                        stage.Dispose();
+                        return null;
+                    }
 
                 stage.sourceHumanMap = HumanoidBoneMapper.GetHumanoidMap(stage.sourceRoot, report, stage.sourceIsTarget ? stage.wornAssetCopy : null);
                 stage.targetHumanMap = stage.sourceIsTarget
@@ -246,7 +251,7 @@ namespace Orbiters.ReFit
                 }
             // Every renderer's bones in one match: the source's names are read once, not once per renderer.
             var staged = stage.stagingRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true).SelectMany(renderer => renderer.bones);
-            foreach (var entry in HumanoidBoneMapper.MatchBonesByName(staged, stage.sourceRoot.transform))
+            foreach (var entry in HumanoidBoneMapper.MatchBonesByName(staged, stage.sourceRoot.transform, stage.sourceIsTarget ? stage.wornAssetCopy : null))
                 if (entry.Value != null && sourceThighs.Contains(entry.Value)) legs.Add(entry.Key);
             var root = stage.targetRoot.transform;
             var previous = new Dictionary<Transform, Quaternion>();

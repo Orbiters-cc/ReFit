@@ -27,6 +27,9 @@ namespace Orbiters.ReFit
                 public bool* under;
             }
 
+            /// <summary>The compiled entry once, on this thread (see <see cref="ReFitRegistrationLoops.WarmUp"/>).</summary>
+            public static void WarmUp() => SearchCompiled(default, default, 0, 0, 0, 0, null);
+
             private static int Hash(int x, int y) => unchecked(x * 73856093 ^ y * 19349663);
 
             public static void Gather(BodyPoints body, Vector3[] points, MeshBvh index, BodyRegion[] regions, int[][] ids, float[][] weights)
@@ -136,7 +139,7 @@ namespace Orbiters.ReFit
                                 else if (Before(item, found[count - 1])) Insert(found, count - 1, item);
                             }
                         }
-                    if (radius >= reach || count == MaxSamples) return count;
+                    if (!(radius < reach) || count == MaxSamples) return count; // A distance that is no number ends it too.
                 }
             }
 

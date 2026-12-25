@@ -27,6 +27,9 @@ namespace Orbiters.ReFit
             public readonly Cover[] covers;
             public readonly bool[] clear;
 
+            /// <summary>The compiled entry once, over no point, on this thread (see <see cref="ReFitRegistrationLoops.WarmUp"/>).</summary>
+            public static void WarmUp() => QueryCompiled(default, 0, 0, 0);
+
             public ContactSearch(int count, int candidates)
             {
                 hits = new GapHit[count];

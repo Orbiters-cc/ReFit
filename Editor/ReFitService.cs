@@ -224,6 +224,7 @@ namespace Orbiters.ReFit.Editor
                 }
                 var report = new ReFitReport();
                 report.messages.AddRange(staged.messages);
+                report.proportionScore = staged.proportionScore;
                 if (!staged.HasErrors) ReFitEngine.ValidateShapes(request, request.targetBodyRenderer, report);
                 return report;
             }

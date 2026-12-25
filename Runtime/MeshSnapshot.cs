@@ -179,6 +179,7 @@ namespace Orbiters.ReFit
                            bindposes != null && bindposes.Length == snap.bones.Length &&
                            snap.boneWeights != null && snap.boneWeights.Length == vertexCount;
             snap.rigid = !hasSkin;
+            if (hasSkin) SoundWeights(snap.boneWeights, snap.bones.Length);
             if (!hasSkin && report != null)
                 report.Info("rigid-mesh", $"'{smr.name}' has no usable skinning data; treating it as a rigid mesh.");
 
@@ -267,12 +268,45 @@ namespace Orbiters.ReFit
             for (int c = 0; c < 16; c++) m[c] *= f;
         }
 
-        internal static int[] GetAllTriangles(Mesh mesh)
+        /// <summary>The triangles of every submesh in order; quads split, lines and points left out.</summary>
+        public static int[] GetAllTriangles(Mesh mesh)
         {
-            if (mesh.subMeshCount <= 1) return mesh.triangles;
-            var all = new List<int>(mesh.triangles.Length);
-            for (int s = 0; s < mesh.subMeshCount; s++) all.AddRange(mesh.GetTriangles(s));
+            var all = new List<int>();
+            for (int s = 0; s < mesh.subMeshCount; s++)
+            {
+                var topology = mesh.GetTopology(s);
+                if (topology == MeshTopology.Triangles) all.AddRange(mesh.GetTriangles(s));
+                else if (topology == MeshTopology.Quads)
+                {
+                    var quads = mesh.GetIndices(s);
+                    for (int q = 0; q + 3 < quads.Length; q += 4) all.AddRange(new[] { quads[q], quads[q + 1], quads[q + 2], quads[q], quads[q + 2], quads[q + 3] });
+                }
+            }
             return all.ToArray();
+        }
+
+        /// <summary>Whether every point is a number, within any size a model has.</summary>
+        internal static bool Usable(Vector3[] points)
+        {
+            foreach (var p in points) if (!(p.sqrMagnitude < 1e14f)) return false;
+            return true;
+        }
+
+        // The weights as skinning takes them: none on a bone the renderer lacks, adding up to 1.
+        private static void SoundWeights(BoneWeight[] weights, int bones)
+        {
+            Parallel.For(0, weights.Length, i =>
+            {
+                ref var w = ref weights[i];
+                bool Lacks(int bone, float weight) => weight != 0f && (bone < 0 || bone >= bones || weight < 0f);
+                if (Lacks(w.boneIndex0, w.weight0)) { w.boneIndex0 = 0; w.weight0 = 0f; }
+                if (Lacks(w.boneIndex1, w.weight1)) { w.boneIndex1 = 0; w.weight1 = 0f; }
+                if (Lacks(w.boneIndex2, w.weight2)) { w.boneIndex2 = 0; w.weight2 = 0f; }
+                if (Lacks(w.boneIndex3, w.weight3)) { w.boneIndex3 = 0; w.weight3 = 0f; }
+                float total = w.weight0 + w.weight1 + w.weight2 + w.weight3;
+                if (total <= 1e-6f || Mathf.Abs(total - 1f) <= 1e-4f) return;
+                w.weight0 /= total; w.weight1 /= total; w.weight2 /= total; w.weight3 /= total;
+            });
         }
 
         private static Vector3[] ComputeVertexNormals(Vector3[] verts, int[] tris)

@@ -174,6 +174,13 @@ namespace Orbiters.ReFit
             public double stretch;
         }
 
+        /// <summary>The compiled entry once, over no group, on this thread (see <see cref="ReFitRegistrationLoops.WarmUp"/>).</summary>
+        public static void WarmUp()
+        {
+            var none = new Terms();
+            SolveCompiled(&none, null, null, null, 0, 0);
+        }
+
         [BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard, CompileSynchronously = true)]
         public static int SolveCompiled(Terms* s, double* u, double* wish, double* work, int most, double tolerance) =>
             Solve(s, u, wish, work, most, tolerance);

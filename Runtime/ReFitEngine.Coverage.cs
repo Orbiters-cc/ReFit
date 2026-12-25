@@ -77,9 +77,14 @@ namespace Orbiters.ReFit
                 foreach (var shape in state.shapes)
                 {
                     int index = renderer.sharedMesh.GetBlendShapeIndex(names.TryGetValue(shape.sourceName, out var generated) ? generated : shape.sourceName);
-                    if (shape.shown > 0f && index >= 0) overrides[index] = Mathf.Clamp(shape.mirrorWeight, 0f, 100f) / 100f;
+                    if (shape.shown > 0f && index >= 0) overrides[index] = Mathf.Clamp(shape.wornWeight, 0f, 100f) / 100f;
                 }
                 var snapshot = MeshSnapshot.Capture(renderer, false, overrides, state.Report);
+                if (!MeshSnapshot.Usable(snapshot.worldVertices))
+                {
+                    state.Report.Warn("layer-broken", $"'{original.name}', worn under the clothing, has positions that are no numbers: it is not looked at.");
+                    continue;
+                }
                 LayerNormals(snapshot);
                 state.coverageLayers.Add(snapshot);
                 state.coverageLayerNames.Add(original.name);
@@ -95,7 +100,7 @@ namespace Orbiters.ReFit
                         var deltas = new Vector3[snapshot.worldVertices.Length];
                         // A shape the body shows is taken away: the layer loses its own as shown.
                         if (index >= 0)
-                            BlendShapeEvaluation.Add(renderer.sharedMesh, index, shape.shown > 0f ? Mathf.Clamp(shape.mirrorWeight, 0f, 100f) : frame.weight,
+                            BlendShapeEvaluation.Add(renderer.sharedMesh, index, shape.shown > 0f ? Mathf.Clamp(shape.wornWeight, 0f, 100f) : frame.weight,
                                 BlendShapeEvaluation.ClampWeights, deltas, null, scratch);
                         float sign = shape.shown > 0f ? -1f : 1f;
                         for (int v = 0; v < deltas.Length; v++) deltas[v] = snapshot.skinMatrices[v].MultiplyVector(deltas[v]) * sign;

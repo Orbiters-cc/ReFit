@@ -20,7 +20,7 @@ namespace Orbiters.ReFit.Editor.Tests
         {
             private readonly List<Mesh> meshes = new List<Mesh>();
             public readonly GameObject root = new GameObject("__ReFitWeights") { hideFlags = HideFlags.HideAndDontSave };
-            private readonly SkinnedMeshRenderer body;
+            internal readonly SkinnedMeshRenderer body;
             private readonly float knee;
 
             public Leg(float knee, float radius = LegRadius)

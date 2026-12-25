@@ -29,7 +29,7 @@ namespace Orbiters.ReFit
             var map = new Dictionary<HumanBodyBones, Transform>();
             if (avatarRoot == null) return map;
 
-            var animator = FindHumanoidAnimator(avatarRoot);
+            var animator = FindHumanoidAnimator(avatarRoot, excludedRoot);
             if (animator != null)
             {
                 for (var b = HumanBodyBones.Hips; b < HumanBodyBones.LastBone; b++)
@@ -46,13 +46,13 @@ namespace Orbiters.ReFit
             return BuildHumanoidBoneIndex(avatarRoot.transform, null, excludedRoot);
         }
 
-        /// <summary>Finds the humanoid Animator of an avatar root, if any.</summary>
-        public static Animator FindHumanoidAnimator(GameObject avatarRoot)
+        /// <summary>Finds the humanoid Animator of an avatar root, if any (none under <paramref name="excludedRoot"/>).</summary>
+        public static Animator FindHumanoidAnimator(GameObject avatarRoot, Transform excludedRoot = null)
         {
             if (avatarRoot == null) return null;
             foreach (var animator in avatarRoot.GetComponentsInChildren<Animator>(true))
             {
-                if (animator.avatar != null && animator.avatar.isValid && animator.avatar.isHuman)
+                if (animator.avatar != null && animator.avatar.isValid && animator.avatar.isHuman && !IsExcluded(animator.transform, excludedRoot))
                     return animator;
             }
             return null;
@@ -68,7 +68,7 @@ namespace Orbiters.ReFit
         {
             var index = new Dictionary<string, Transform>();
             if (root == null) return index;
-            var animator = FindHumanoidAnimator(root.gameObject);
+            var animator = FindHumanoidAnimator(root.gameObject, excludedRoot);
             for (var bone = HumanBodyBones.Hips; animator != null && bone < HumanBodyBones.LastBone; bone++) Add(animator.GetBoneTransform(bone));
             foreach (var t in SkeletonTransforms(root, excludedRoot)) Add(t);
             return index;
@@ -270,14 +270,25 @@ namespace Orbiters.ReFit
                 for (var at = t; at != null && !inSkeleton; at = at.parent) inSkeleton = bones.Contains(at);
                 if (inSkeleton) skeleton.Add(t);
             }
-            var animator = FindHumanoidAnimator(root.gameObject);
-            var hips = animator != null ? animator.GetBoneTransform(HumanBodyBones.Hips)
-                : skeleton.Find(t => BoneNames.TryInferHumanoid(t.name, out var bone) && bone == HumanBodyBones.Hips);
-            if (hips == null || !hips.IsChildOf(root)) return skeleton;
-            var own = Branch(hips);
-            var worn = new HashSet<Transform>();
+            // The humanoid bones each object right under the root holds. The avatar's own armature is the one its Animator is on;
+            // without one on the root (a worn garment may have its own), the one that holds the most of a skeleton.
+            var held = new Dictionary<Transform, HashSet<HumanBodyBones>>();
             foreach (var t in skeleton)
-                if (Branch(t) != own && BoneNames.TryInferHumanoid(t.name, out _)) worn.Add(Branch(t));
+            {
+                if (IsExcluded(t, excludedRoot) || !BoneNames.TryInferHumanoid(t.name, out var bone)) continue;
+                if (!held.TryGetValue(Branch(t), out var its)) held[Branch(t)] = its = new HashSet<HumanBodyBones>();
+                its.Add(bone);
+            }
+            var animator = FindHumanoidAnimator(root.gameObject, excludedRoot);
+            var hips = animator != null ? animator.GetBoneTransform(HumanBodyBones.Hips) : null;
+            Transform own = null;
+            if (hips != null && hips.IsChildOf(root) && animator.transform == root) own = Branch(hips);
+            else
+                foreach (var branch in held)
+                    if (branch.Value.Contains(HumanBodyBones.Hips) && (own == null || branch.Value.Count > held[own].Count)) own = branch.Key;
+            if (own == null) return skeleton;
+            var worn = new HashSet<Transform>(held.Keys);
+            worn.Remove(own);
             worn.Remove(root);
             return worn.Count == 0 ? skeleton : skeleton.FindAll(t => !worn.Contains(Branch(t)));
 

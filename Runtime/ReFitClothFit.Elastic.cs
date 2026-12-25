@@ -214,7 +214,7 @@ namespace Orbiters.ReFit
                 if (!hit.Found)
                 {
                     var under = skin.ClosestPoint(authored[g], MaxReach);
-                    if (!under.Found) return;
+                    if (!under.Found || under.Distance <= 0f) return;
                     reach = under.Distance;
                     hit = index.Ray(authored[g], (under.Position - authored[g]) / reach, reach, true, TriangleRule.All.Labelled(pieceOfTriangle, null, piece[g]));
                     if (!hit.Found) return;

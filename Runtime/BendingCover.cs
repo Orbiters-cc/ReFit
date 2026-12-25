@@ -296,6 +296,7 @@ namespace Orbiters.ReFit
                 var at = Middle(body.worldVertices, t);
                 if (at.x < low.x || at.y < low.y || at.z < low.z || at.x > high.x || at.y > high.y || at.z > high.z) return;
                 var normal = Normal(body.worldVertices, t);
+                if (normal == Vector3.zero) return; // No area: nothing to show.
                 var over = Over(fabric, at, normal, t);
                 if (over.Found) { room[t] = Mathf.Max(over.Distance, 1e-6f); covers[t] = over.Triangle; return; }
                 if (limbs[t] >= 0)
@@ -491,6 +492,7 @@ namespace Orbiters.ReFit
 
         private static Vector3 Moved(Matrix4x4[] matrices, in BoneWeight w, Vector3 p)
         {
+            if (w.weight0 + w.weight1 + w.weight2 + w.weight3 <= 0f) return p; // On no bone: it stays.
             var sum = Vector3.zero;
             if (w.weight0 > 0f) sum += matrices[w.boneIndex0].MultiplyPoint3x4(p) * w.weight0;
             if (w.weight1 > 0f) sum += matrices[w.boneIndex1].MultiplyPoint3x4(p) * w.weight1;

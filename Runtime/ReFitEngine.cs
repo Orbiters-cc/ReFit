@@ -256,6 +256,10 @@ namespace Orbiters.ReFit
             /// shape is the drape adding it.
             /// </summary>
             public float shown;
+            /// <summary>The weight (percent) the clothing is made over it at: what it was made with, else what the target has.</summary>
+            public float wornWeight;
+            /// <summary>Why the shape could not be transferred; null: it could.</summary>
+            public volatile string failure;
             /// <summary>The body shape's frames, each transferred on its own so in-between frames keep their geometry.</summary>
             public List<ShapeFrame> frames = new List<ShapeFrame>();
         }
@@ -385,6 +389,7 @@ namespace Orbiters.ReFit
             ReFitRegistrationLoops.WarmUp();
             ReFitFieldLoops.WarmUp();
             WeightDiffusion.WarmUp();
+            ReFitClothFit.WarmUp();
             if (!MeshBvh.WarmUp())
                 report.Warn("burst-off", "Burst compilation is off (Jobs > Burst) or failed: ReFit runs slower, and its surface queries may round differently, so results can differ slightly from a machine with Burst on.");
 
@@ -398,7 +403,7 @@ namespace Orbiters.ReFit
 
                 // Resolve requested blendshapes
                 var requestedNames = RequestedShapeNames(request);
-                foreach (var name in requestedNames)
+                foreach (var name in requestedNames.ToArray())
                 {
                     int idx = stage.targetBody.sharedMesh.GetBlendShapeIndex(name);
                     if (idx < 0)
@@ -407,38 +412,27 @@ namespace Orbiters.ReFit
                             $"Blendshape '{name}' was not found on the target body '{stage.targetBody.name}'; skipped.");
                         continue;
                     }
-                    state.shapes.Add(new ShapeTask
+                    var shape = new ShapeTask
                     {
                         sourceName = name,
                         shapeIndex = idx,
                         mirrorWeight = stage.targetBody.GetBlendShapeWeight(idx)
-                    });
+                    };
+                    if (ReadFrames(shape, stage.targetBody.sharedMesh)) state.shapes.Add(shape);
+                    else
+                    {
+                        requestedNames.Remove(name);
+                        report.Warn("blendshape-broken", $"Blendshape '{name}' of '{stage.targetBody.name}' is damaged (positions that are no numbers, or no " +
+                                                         "frames in order): skipped. The clothing is fitted without it.");
+                    }
                 }
                 if (request.mode != ReFitMode.MeshToMesh && state.shapes.Count == 0)
                 {
-                    report.Error("blendshapes-missing", "None of the requested blendshapes exist on the target body.");
+                    report.Error("blendshapes-missing", "None of the requested blendshapes can be read from the target body.");
                     state.failed = true;
                     return state;
                 }
 
-                // Per-shape mesh-local frame deltas (main thread: Mesh API)
-                var bodyMesh = stage.targetBody.sharedMesh;
-                int vertexCount = bodyMesh.vertexCount;
-                foreach (var shape in state.shapes)
-                {
-                    int frameCount = bodyMesh.GetBlendShapeFrameCount(shape.shapeIndex);
-                    for (int f = 0; f < frameCount; f++)
-                    {
-                        var deltas = new Vector3[vertexCount];
-                        bodyMesh.GetBlendShapeFrameVertices(shape.shapeIndex, f, deltas, null, null);
-                        shape.frames.Add(new ShapeFrame
-                        {
-                            weight = bodyMesh.GetBlendShapeFrameWeight(shape.shapeIndex, f),
-                            deltas = deltas,
-                            identity = ReFitCacheIdentity.Shape(deltas)
-                        });
-                    }
-                }
                 // Clothing fitted from another body is fitted on the target as it shows, the followed shapes it shows included:
                 // their clothing shapes take them away from that fit. Clothing given shapes alone made with followed shapes
                 // the target shows gets them taken away the same way, and its rest gives them back (see MadeWithShownShapes).
@@ -454,8 +448,8 @@ namespace Orbiters.ReFit
                 {
                     if (zeroed.Contains(shape.sourceName)) continue;
                     shape.shown = ReFitWornShapes.Shown(stage.targetBody, shape.sourceName, request.wornBodyShapes, made);
-                    float weight = made != null && made.TryGetValue(shape.sourceName, out float madeWeight) ? madeWeight : shape.mirrorWeight;
-                    followedShown.Add(shape.sourceName + " " + weight.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture));
+                    shape.wornWeight = made != null && made.TryGetValue(shape.sourceName, out float madeWeight) ? madeWeight : shape.mirrorWeight;
+                    followedShown.Add(shape.sourceName + " " + shape.wornWeight.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture));
                 }
                 if (followedShown.Count > 0)
                     report.Info("followed-shapes-shown", state.wantMesh
@@ -591,6 +585,21 @@ namespace Orbiters.ReFit
             } // stage disposed: everything below works on captured arrays only
 
             return state;
+        }
+
+        // The mesh-local deltas of a body shape, per frame (main thread: Mesh API). False when they cannot be used.
+        private static bool ReadFrames(ShapeTask shape, Mesh body)
+        {
+            int frameCount = body.GetBlendShapeFrameCount(shape.shapeIndex);
+            for (int f = 0; f < frameCount; f++)
+            {
+                var deltas = new Vector3[body.vertexCount];
+                body.GetBlendShapeFrameVertices(shape.shapeIndex, f, deltas, null, null);
+                float weight = body.GetBlendShapeFrameWeight(shape.shapeIndex, f);
+                if (f > 0 && !(weight > shape.frames[f - 1].weight) || !MeshSnapshot.Usable(deltas)) return false;
+                shape.frames.Add(new ShapeFrame { weight = weight, deltas = deltas, identity = ReFitCacheIdentity.Shape(deltas) });
+            }
+            return frameCount > 0;
         }
 
         private static void DestroyOwnedTemplate(State state)
@@ -923,18 +932,6 @@ namespace Orbiters.ReFit
             return names;
         }
 
-        private static Dictionary<int, float> BuildZeroBlendShapeOverrides(SkinnedMeshRenderer renderer)
-        {
-            var mesh = renderer != null ? renderer.sharedMesh : null;
-            if (mesh == null || mesh.blendShapeCount == 0)
-                return null;
-
-            var overrides = new Dictionary<int, float>(mesh.blendShapeCount);
-            for (int i = 0; i < mesh.blendShapeCount; i++)
-                overrides[i] = 0f;
-            return overrides;
-        }
-
         private static bool ValidateRequest(ReFitRequest request, ReFitReport report, bool shapes = true)
         {
             if (request == null) { report.Error("bad-request", "Request is null."); return false; }
@@ -1254,7 +1251,13 @@ namespace Orbiters.ReFit
                 var frame = work[index].frame;
                 var worker = state.ForShape();
                 outputs[index] = worker.comp;
-                try { TransferFrame(worker, shape, frame, inputs); }
+                try
+                {
+                    if (shape.failure != null) return;
+                    TransferFrame(worker, shape, frame, inputs);
+                    if (!MeshSnapshot.Usable(frame.localDeltas)) shape.failure = "it gave positions that are no numbers";
+                }
+                catch (Exception e) when (!(e is OperationCanceledException)) { shape.failure = e.Message; }
                 finally
                 {
                     lock (outputs)
@@ -1267,6 +1270,12 @@ namespace Orbiters.ReFit
             });
             // Merge diagnostics in input order, independent of worker completion order.
             foreach (var output in outputs) state.Report.messages.AddRange(output.report.messages);
+            // A shape that failed costs only itself.
+            foreach (var shape in state.shapes)
+                if (shape.failure != null)
+                    state.Report.Warn("blendshape-failed", $"Blendshape '{shape.sourceName}' could not be brought to the clothing ({shape.failure}): the clothing does not follow it.");
+            state.shapes.RemoveAll(shape => shape.failure != null);
+            if (state.shapes.Count == 0 && !state.wantMesh) state.Report.Error("blendshapes-failed", "None of the blendshapes could be brought to the clothing.");
             GiveBackShown(state);
             GiveBackShownToRest(state);
         }

@@ -139,9 +139,9 @@ namespace Orbiters.ReFit.Editor
             try
             {
                 var bodyWorld = Baked(s.body, bakedBody);
-                var bodyTriangles = s.body.sharedMesh.triangles;
+                var bodyTriangles = MeshSnapshot.GetAllTriangles(s.body.sharedMesh);
                 var world = Baked(s.clothing, bakedPiece);
-                var triangles = s.mesh.triangles;
+                var triangles = MeshSnapshot.GetAllTriangles(s.mesh);
                 Weld(s, world, triangles);
                 var bounds = new Bounds(s.position[0], Vector3.zero);
                 foreach (var p in s.position) bounds.Encapsulate(p);
@@ -273,7 +273,7 @@ namespace Orbiters.ReFit.Editor
             try
             {
                 var world = Baked(session.clothing, bakedPiece);
-                Weld(session, world, session.mesh.triangles);
+                Weld(session, world, MeshSnapshot.GetAllTriangles(session.mesh));
                 session.meshVertices = session.mesh.vertices;
                 session.field = field;
                 session.building = building;

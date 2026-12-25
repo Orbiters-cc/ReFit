@@ -186,8 +186,8 @@ namespace Orbiters.ReFit.Editor
                     int Depth(Transform t) { int d = 0; for (; t != null; t = t.parent) d++; return d; }
                     links.Sort((a, b) => Depth(a.Follower).CompareTo(Depth(b.Follower)));
                     foreach (var t in root.GetComponentsInChildren<Transform>(true)) rest[t] = (t.localPosition, t.localRotation, t.localScale);
-                    bodyTriangles = body.sharedMesh.triangles;
-                    clothTriangles = clothing.sharedMesh.triangles;
+                    bodyTriangles = MeshSnapshot.GetAllTriangles(body.sharedMesh);
+                    clothTriangles = MeshSnapshot.GetAllTriangles(clothing.sharedMesh);
                 }
                 catch
                 {

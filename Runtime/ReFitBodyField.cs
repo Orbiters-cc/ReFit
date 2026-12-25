@@ -54,8 +54,10 @@ namespace Orbiters.ReFit
             var size = region.size;
             float volume = Mathf.Max(1e-9f, size.x * size.y * size.z);
             cell = Mathf.Max(cell, Mathf.Pow(volume / Mathf.Max(1, maxCells), 1f / 3f));
-            int nx = Mathf.Max(2, Mathf.CeilToInt(size.x / cell) + 1), ny = Mathf.Max(2, Mathf.CeilToInt(size.y / cell) + 1),
-                nz = Mathf.Max(2, Mathf.CeilToInt(size.z / cell) + 1);
+            int Cells(float length) => Mathf.Max(2, Mathf.CeilToInt(length / cell) + 1);
+            // A flat region has no volume to tell its cells by.
+            while ((double)Cells(size.x) * Cells(size.y) * Cells(size.z) > 2.0 * maxCells + 8) cell *= 1.25f;
+            int nx = Cells(size.x), ny = Cells(size.y), nz = Cells(size.z);
             var field = new ReFitBodyField(region.min, cell, nx, ny, nz);
             field.Fill(body, index, Mathf.Max(0, seal), cancellation);
             return field;
@@ -265,7 +267,7 @@ namespace Orbiters.ReFit
         {
             gradient = Vector3.zero;
             float fx = (p.x - origin.x) / cell, fy = (p.y - origin.y) / cell, fz = (p.z - origin.z) / cell;
-            if (fx < 0f || fy < 0f || fz < 0f || fx > nx - 1 || fy > ny - 1 || fz > nz - 1) return band;
+            if (!(fx >= 0f && fy >= 0f && fz >= 0f && fx <= nx - 1 && fy <= ny - 1 && fz <= nz - 1)) return band;
             int x = Mathf.Min(nx - 2, (int)fx), y = Mathf.Min(ny - 2, (int)fy), z = Mathf.Min(nz - 2, (int)fz);
             float u = fx - x, v = fy - y, w = fz - z;
             float c000 = values[Index(x, y, z)], c100 = values[Index(x + 1, y, z)], c010 = values[Index(x, y + 1, z)], c110 = values[Index(x + 1, y + 1, z)];

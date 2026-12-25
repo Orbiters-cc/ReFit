@@ -20,6 +20,14 @@ namespace Orbiters.ReFit
     /// </summary>
     internal sealed partial class ReFitClothFit
     {
+        /// <summary>The compiled loops of the fit and of a shape's drape, once on this thread (see <see cref="ReFitRegistrationLoops.WarmUp"/>).</summary>
+        internal static void WarmUp()
+        {
+            SkinGrid.WarmUp();
+            ContactSearch.WarmUp();
+            ReFitElasticKernels.WarmUp();
+        }
+
         // Room kept between the fabric and the skin it covers: the authored room, within these bounds.
         private const float MinClearance = .0006f, MaxClearance = .003f;
         // The motion of a point is averaged over skin within this reach (at least), growing with its distance to the skin.

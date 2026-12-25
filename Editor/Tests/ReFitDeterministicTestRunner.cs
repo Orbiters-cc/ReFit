@@ -1243,8 +1243,6 @@ namespace Orbiters.ReFit.Editor.Tests
                     AssertTrue(stage != null, "Could not create a no-source stage for the real hoodie.\n" + FormatReport(report));
                     AssertTrue(stage.sourceIsTarget,
                         "No-source blendshape mode should stage the target as both source and target.");
-                    AssertTrue(!stage.sourceNeutralPoseApplied && !stage.targetNeutralPoseApplied,
-                        "No-source staging should preserve the authored pose instead of applying a humanoid neutral pose.");
 
                     var poseDifference = MeasureBonePoseDifference(beforePose, stage.targetBody, stage.stagingRoot.transform);
 

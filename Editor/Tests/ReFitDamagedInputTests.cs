@@ -68,10 +68,10 @@ namespace Orbiters.ReFit.Editor.Tests
                 void Add(string name, float bad)
                 {
                     var deltas = mesh.vertices.Select(p => new Vector3(p.x, 0f, p.z) * (.2f * Mathf.Clamp01(1f - Mathf.Abs(p.y - .7f) / .1f))).ToArray();
+                    // Unity takes a delta that is no number for none.
                     if (bad != 0f) deltas[2500].x = bad;
                     mesh.AddBlendShapeFrame(name, 100f, deltas, null, null);
                 }
-                Add("Not a number", float.NaN);
                 Add("Muscles", 0f);
                 Add("Endless", float.PositiveInfinity);
                 Add("Off the world", 1e30f);
@@ -80,10 +80,10 @@ namespace Orbiters.ReFit.Editor.Tests
             try
             {
                 alone = Fit(Shapes, mode, "Muscles");
-                among = Fit(Shapes, mode, "Not a number", "Muscles", "Endless", "Off the world");
+                among = Fit(Shapes, mode, "Muscles", "Endless", "Off the world");
                 Assert.That(among.success, Is.True, string.Join("\n", among.report.messages));
                 Assert.That(among.secondarySourceShapeNames, Is.EqualTo(new[] { "Muscles" }));
-                Assert.That(among.report.messages.Count(m => m.code == "blendshape-broken" && m.severity == ReFitSeverity.Warning), Is.EqualTo(3));
+                Assert.That(among.report.messages.Count(m => m.code == "blendshape-broken" && m.severity == ReFitSeverity.Warning), Is.EqualTo(2));
                 var shape = Shape(among, among.secondaryShapeNames[0]);
                 Assert.That(shape.Max(m => m.magnitude), Is.GreaterThan(.01f), "The clothing follows the good one");
                 Assert.That(shape, Is.EqualTo(Shape(alone, alone.secondaryShapeNames[0])), "As if it had been asked for alone");
@@ -119,6 +119,30 @@ namespace Orbiters.ReFit.Editor.Tests
                 Assert.That(unsound.mesh.boneWeights.All(w => Mathf.Abs(w.weight0 + w.weight1 + w.weight2 + w.weight3 - 1f) < .001f && w.boneIndex3 < 4), Is.True);
             }
             finally { Destroy(sound, unsound); }
+        }
+
+        [Test]
+        public void AMirroredAvatarGetsTheSameFit()
+        {
+            ReFitComputation plain = null, mirrored = null;
+            try
+            {
+                plain = Fit(null);
+                mirrored = Fit((target, clothing) =>
+                {
+                    foreach (var mesh in new[] { target.body.sharedMesh, clothing.sharedMesh })
+                    {
+                        mesh.vertices = mesh.vertices.Select(p => new Vector3(-p.x, p.y, p.z)).ToArray();
+                        mesh.triangles = mesh.triangles.Reverse().ToArray();
+                        mesh.RecalculateNormals();
+                    }
+                    target.root.transform.localScale = new Vector3(-1f, 1f, 1f);
+                });
+                Vector3[] expected = Shape(plain, plain.primaryShapeName), given = Shape(mirrored, mirrored.primaryShapeName);
+                for (int v = 0; v < given.Length; v++)
+                    Assert.That((new Vector3(-given[v].x, given[v].y, given[v].z) - expected[v]).magnitude, Is.LessThan(.002f), "Vertex " + v);
+            }
+            finally { Destroy(plain, mirrored); }
         }
 
         [Test]

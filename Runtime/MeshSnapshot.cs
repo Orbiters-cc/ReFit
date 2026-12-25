@@ -240,10 +240,22 @@ namespace Orbiters.ReFit
 
             if (positionsOnly) return snap;
             snap.triangles = GetAllTriangles(mesh);
+            TurnMirrored(snap.triangles, snap.skinMatrices);
             snap.CacheFaceNormals();
 
             if (buildTopology) snap.BuildTopology();
             return snap;
+        }
+
+        // A negative scale turns triangles inside out in the world: their corners are put in the order that faces outwards again.
+        private static void TurnMirrored(int[] triangles, Matrix4x4[] skin)
+        {
+            for (int t = 0; t < triangles.Length; t += 3)
+            {
+                var m = skin[triangles[t]];
+                if (Vector3.Dot(Vector3.Cross(m.GetColumn(0), m.GetColumn(1)), m.GetColumn(2)) < 0f)
+                    (triangles[t + 1], triangles[t + 2]) = (triangles[t + 2], triangles[t + 1]);
+            }
         }
 
         /// <summary>The most bone influences any vertex of <paramref name="mesh"/> has (0 without skin weights).</summary>

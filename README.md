@@ -47,7 +47,9 @@
   - the inner side of the fabric shows in two places of about 1 and 3 cm: at one ankle of a catsuit under ankle feathers, and behind
     the zip pull of a fishing jacket, whose lining is made in front of the fabric there;
   - the tip of a horn or a similar long part that the original body lacks can stay outside the clothing;
-  - a body shape can bend a loose lace or cord in a step of about 12 mm instead of a soft curve.
+  - a body shape can bend a loose lace or cord in a step of about 12 mm instead of a soft curve;
+  - with **Replace armature** on, put the original avatar and yours at the same place first: when they stand apart, the clothing
+    stays where the original avatar stands (as in earlier versions).
 
 ## 0.8.5 — 2026-12-23
 

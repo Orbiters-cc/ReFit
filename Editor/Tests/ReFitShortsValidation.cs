@@ -121,6 +121,8 @@ namespace Orbiters.ReFit.Editor.Tests
             var source = model.GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => rendererName == null || r.name == rendererName);
             var map = new Dictionary<Transform, Transform>();
             var root = CopyTransforms(model.transform, null, map); roots.Add(root.gameObject);
+            // A prefab saved from a scene stands where it stood there; every model of a case is worn in one place.
+            root.localPosition = Vector3.zero;
             var renderer = map[source.transform].gameObject.AddComponent<SkinnedMeshRenderer>();
             renderer.sharedMesh = source.sharedMesh;
             renderer.bones = source.bones.Select(b => b == null ? null : map[b]).ToArray();

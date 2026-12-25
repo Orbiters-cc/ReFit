@@ -427,6 +427,19 @@ namespace Orbiters.ReFit.Editor.Tests
             }
         }
 
+        /// <summary>
+        /// Throws unless at least half of the clothing lies near the body's skin (within a twentieth of the body's height): beside
+        /// its body it would touch nothing, and every measure of a flaw would read a perfect 0. How many body points its bounds
+        /// hold does not tell: a jacket a metre away still holds an arm.
+        /// </summary>
+        internal static void RequireWorn(string name, Mesh body, Mesh clothing)
+        {
+            var skin = MeshSnapshot.BuildIndex(body.vertices, body.triangles);
+            var fabric = clothing.vertices;
+            float near = fabric.Count(p => skin.ClosestPoint(p, body.bounds.size.y / 20f).Found) / (float)fabric.Length;
+            if (!(near >= .5f)) throw new InvalidOperationException($"{name}: body and clothing are not in the same place ({near:P0} of the clothing is near the body).");
+        }
+
         public static Result Run(Case setup, string label, bool replaceArmature = true, string render = "all", string settings = null)
         {
             Result result = null;
@@ -577,9 +590,11 @@ namespace Orbiters.ReFit.Editor.Tests
                             var body = Bake(fixture.target, fixture.target.sharedMesh, fixture.target.bones, bodyWeights); owned.Add(body);
                             var sourceBody = Bake(fixture.source, fixture.source.sharedMesh, fixture.source.bones, setup.wornShapes); owned.Add(sourceBody);
                             var original = Bake(fixture.clothing, fixture.clothing.sharedMesh, fixture.clothing.bones, none); owned.Add(original);
+                            if (pose == "rest") RequireWorn(setup.name + " as made", sourceBody, original);
                             // The clothing as made turns with its own rig, over the body it was made for; refitted, it follows the avatar.
                             if (follows) foreach (var link in links) link.Apply();
                             var fitted = Bake(fixture.clothing, comp.mesh, outputBones, Mirrored(comp, bodyWeights, null)); owned.Add(fitted);
+                            if (pose == "rest") RequireWorn(setup.name + " refitted", body, fitted);
                             var metrics = Measure(sourceBody, original, body, fitted, out string text);
                             metrics.under3mm = Under(body, fitted, out metrics.underWorstMm);
                             text += $"; under the body>3mm={metrics.under3mm} (worst {metrics.underWorstMm:F1}mm)";

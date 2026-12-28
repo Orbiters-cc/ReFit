@@ -852,11 +852,7 @@ namespace Orbiters.ReFit.Editor
 
                 var actions = Box(card, "refit-result__actions");
                 if (ok && lastResult.sceneRenderer != null)
-                    actions.Add(FlatButton("Select", () =>
-                    {
-                        Selection.activeGameObject = lastResult.sceneRenderer.gameObject;
-                        EditorGUIUtility.PingObject(lastResult.sceneRenderer.gameObject);
-                    }, "refit-button--ghost"));
+                    actions.Add(FlatButton("Select", SelectResult, "refit-button--ghost"));
                 if (!string.IsNullOrEmpty(lastResult.meshAssetPath))
                     actions.Add(FlatButton("Show mesh", () => EditorGUIUtility.PingObject(AssetDatabase.LoadAssetAtPath<Mesh>(lastResult.meshAssetPath)), "refit-button--ghost"));
                 if (ok && CanExportFbx && ResultFits().Count > 0)
@@ -911,6 +907,19 @@ namespace Orbiters.ReFit.Editor
                 gravityPreview = null;
                 Render();
             }, "refit-button--primary"));
+        }
+
+        // The fitted garment can be deleted while its result is still shown.
+        internal void SelectResult()
+        {
+            var renderer = lastResult?.sceneRenderer;
+            if (renderer == null)
+            {
+                ShowNotification(new GUIContent("The fitted garment is no longer in the scene."));
+                return;
+            }
+            Selection.activeGameObject = renderer.gameObject;
+            EditorGUIUtility.PingObject(renderer.gameObject);
         }
 
         // Takes the last result back: the renderer as it was, and the record the Orbiters tools keep.

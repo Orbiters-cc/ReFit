@@ -83,6 +83,13 @@ namespace Orbiters.ReFit.Editor.Tests
                 Check((Object)typeof(ReFitWizard).GetField("targetAvatar", flags).GetValue(window) == avatar, "Ambiguous shortcut lost its avatar.");
                 Check(window.rootVisualElement.Query(className: "refit-piece").ToList().Count == 2, "Ambiguous shortcut must offer every mesh to pick.");
                 Check(window.rootVisualElement.Query<ReFitProgressButtonElement>().ToList().Count == 0, "Nothing to refit yet, but the ReFit button is shown.");
+                // A fitted garment deleted while its result is still shown: Select says so instead of failing.
+                typeof(ReFitWizard).GetField("lastResult", flags).SetValue(window, new ReFitResult { sceneRenderer = extra.GetComponent<SkinnedMeshRenderer>() });
+                var selected = Selection.activeGameObject;
+                Object.DestroyImmediate(extra);
+                window.SelectResult();
+                Check(Selection.activeGameObject == selected, "Selecting a deleted garment changed the selection.");
+                typeof(ReFitWizard).GetField("lastResult", flags).SetValue(window, null);
                 var standalone = new GameObject("Standalone"); standalone.transform.SetParent(group.transform);
                 standalone.AddComponent<SkinnedMeshRenderer>().sharedMesh = mesh;
                 var otherAvatar = new GameObject("Body"); otherAvatar.transform.SetParent(group.transform);

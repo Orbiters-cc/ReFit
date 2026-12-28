@@ -1,5 +1,9 @@
 # ReFit
 
+## 0.9.1 — 2026-12-28
+
+- **Select** on a result whose garment was deleted from the scene says so instead of failing.
+
 ## 0.9.0 — 2026-12-25
 
 - **One fit, an elastic one.** Clothing is fitted as one elastic surface held over the skin it covered, from coarse to fine:

@@ -355,7 +355,12 @@ namespace Orbiters.ReFit
             if (resting) return null;
             double[] begun = null;
             var fit = Draped(.4f, .9f);
-            if (wrapping) return Checked(fit);
+            // Going around the source is a step of the fit: nobody sees what still shows through it there, only on the target.
+            if (wrapping)
+            {
+                progress?.Invoke(1f);
+                return fit;
+            }
             // 4. What still sticks out of it a little (the tips of short fur) goes under it too.
             var normals = (Vector3[])target.worldNormals.Clone();
             var low = LowIslands(target, authored, fit, covered, main, parts, over, head, hidden, enclosed, hem ?? HemDistance(), normals, out var lowered);

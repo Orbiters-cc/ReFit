@@ -903,9 +903,22 @@ namespace Orbiters.ReFit
             });
             int count = depth.Count(d => d > Through);
             if (count == 0) return;
-            float deepest = depth.Max();
-            report.Limited("cloth-fit-limited", $"{label}: {count} skin vertices still show through the clothing, up to {report.Metres(deepest) * 1000f:F1}mm. " +
-                                                "Inspect the garment at individual and combined shape weights.", deepest);
+            report.Limited("cloth-fit-limited", $"{label}: {count} skin vertices still show through the clothing, up to {report.Metres(depth.Max()) * 1000f:F1}mm. " +
+                                                "Inspect the garment at individual and combined shape weights.", ShownDepth(depth));
+        }
+
+        // Vertices that show before skin is said to: fewer are a tip of fur, or stand at a hem their neighbours lie past.
+        private const int LeastShown = 3;
+
+        /// <summary>
+        /// How deep skin shows through the clothing, from each vertex's depth (0 where it does not show): as deep as at least
+        /// <see cref="LeastShown"/> vertices are. One or two show no skin worth a report, however far out they measure; they
+        /// stay a line for the person. The vertices need not be joined: skin between them may be left out as a hollow.
+        /// </summary>
+        internal static float ShownDepth(float[] depth)
+        {
+            var deepest = depth.Where(d => d > Through).OrderByDescending(d => d).Take(LeastShown).ToArray();
+            return deepest.Length < LeastShown ? 0f : deepest[LeastShown - 1];
         }
 
         private static Vector3 At(Vector3[] position, Cover cover) =>

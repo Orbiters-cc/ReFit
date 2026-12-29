@@ -285,6 +285,28 @@ namespace Orbiters.ReFit.Editor.Tests
             Assert.That(Out(.06f), Is.GreaterThan(.04f), "A long one comes through whole.");
         }
 
+        // Production report (ReFit 0.9.0): one vertex of 56,999 measured 67 mm through the clothing, and the fit was reported.
+        [Test]
+        public void OneOrTwoVerticesThroughTheFabricAreNotSkinShowing()
+        {
+            Assert.That(ReFitClothFit.ShownDepth(new[] { 0f, .067f, 0f, 0f }), Is.Zero, "one");
+            Assert.That(ReFitClothFit.ShownDepth(new[] { 0f, .067f, .06f, .002f }), Is.Zero, "two, and one as deep as is never counted");
+            Assert.That(ReFitClothFit.ShownDepth(new[] { .045f, .067f, .06f, .01f }), Is.EqualTo(.045f), "as deep as three are");
+        }
+
+        [Test]
+        public void SkinABodyShapePushesThroughTheFabricIsStillReported()
+        {
+            var flat = Sheet(65, 0f);
+            var cloth = Sheet(7, .005f);
+            var fit = new ReFitClothFit(cloth, Bindings(cloth, flat), flat, null, CancellationToken.None);
+            fit.PrepareShapes(fit.Fit(flat, null, Laid(flat, flat), flat, flat.Index(), null, null, null, null), flat, null);
+            // Too steep for so coarse a fabric: dozens of points of skin come through it, up to 23 mm.
+            var report = new ReFitReport();
+            fit.Shape(flat, flat.worldVertices.Select(p => Vector3.forward * Peak(p, .05f, .0005f)).ToArray(), null, report, "Peak");
+            Assert.That(report.messages.Single(m => m.code == "cloth-fit-limited").inside, Is.GreaterThan(.02f));
+        }
+
         [Test]
         public void ALowTipOfAPartLyingOverTheFabricGoesUnderIt()
         {

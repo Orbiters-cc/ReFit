@@ -1,5 +1,12 @@
 # ReFit
 
+## 0.9.2 — 2026-12-29
+
+- Clothing made for another body goes around the source before it is fitted. What showed through it during that step was
+  given as a warning of the finished fit; only the finished fit is measured now.
+- One or two points of skin past the fabric (a tip of fur) stay a line in the result and are no longer reported to Orbiters as
+  a bad fit. Three or more still are.
+
 ## 0.9.1 — 2026-12-28
 
 - **Select** on a result whose garment was deleted from the scene says so instead of failing.

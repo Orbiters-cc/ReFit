@@ -499,8 +499,7 @@ namespace Orbiters.ReFit
                 normals = surface.FaceNormals;
                 cosine = Mathf.Cos(RayTilt);
                 sine = Mathf.Sin(RayTilt);
-                compiled = MeshBvh.QueriesCompiled;
-                if (compiled) CoveredCompiled(default, null, default, default, 0, 0);
+                compiled = MeshBvh.QueriesCompiled && ReFitBurst.Entries.Ready(() => CoveredCompiled(default, null, default, default, 0, 0));
             }
 
             public bool Covered(Vector3 point, Vector3 up)

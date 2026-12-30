@@ -206,7 +206,9 @@ namespace Orbiters.ReFit
         /// Every entry once, over no node, on this thread: an entry compiles synchronously only for the thread first calling
         /// it, and threads calling it meanwhile run it as managed code (the same bits, many times slower).
         /// </summary>
-        public static void WarmUp()
+        public static void WarmUp() => ReFitBurst.Entries.Ready(Compile);
+
+        private static void Compile()
         {
             double* partial = stackalloc double[9];
             ReFitRegistrationKernels.Multiply(null, null, null, null, null, 0, 0, 0, 0, 0, partial);
@@ -219,33 +221,33 @@ namespace Orbiters.ReFit
         public static void Multiply(double* input, double* output, int* start, int* next, float* weights, double anchor, double stiffness,
             int begin, int end, int dot, double* partial)
         {
-            if (managed) ReFitRegistrationKernels.Code.Multiply(input, output, start, next, weights, anchor, stiffness, begin, end, dot, partial);
+            if (managed || ReFitBurst.Entries.Failed) ReFitRegistrationKernels.Code.Multiply(input, output, start, next, weights, anchor, stiffness, begin, end, dot, partial);
             else ReFitRegistrationKernels.Multiply(input, output, start, next, weights, anchor, stiffness, begin, end, dot, partial);
         }
 
         public static void Start(double* b, double* q, double* r, double* z, double* p, double* diagonal, int begin, int end, double* partial)
         {
-            if (managed) ReFitRegistrationKernels.Code.Start(b, q, r, z, p, diagonal, begin, end, partial);
+            if (managed || ReFitBurst.Entries.Failed) ReFitRegistrationKernels.Code.Start(b, q, r, z, p, diagonal, begin, end, partial);
             else ReFitRegistrationKernels.Start(b, q, r, z, p, diagonal, begin, end, partial);
         }
 
         public static void Step(double* x, double* r, double* z, double* p, double* q, double* diagonal, double alpha0, double alpha1, double alpha2,
             int begin, int end, double* partial)
         {
-            if (managed) ReFitRegistrationKernels.Code.Step(x, r, z, p, q, diagonal, alpha0, alpha1, alpha2, begin, end, partial);
+            if (managed || ReFitBurst.Entries.Failed) ReFitRegistrationKernels.Code.Step(x, r, z, p, q, diagonal, alpha0, alpha1, alpha2, begin, end, partial);
             else ReFitRegistrationKernels.Step(x, r, z, p, q, diagonal, alpha0, alpha1, alpha2, begin, end, partial);
         }
 
         public static void Direction(double* p, double* z, double beta0, double beta1, double beta2, int active, int begin, int end)
         {
-            if (managed) ReFitRegistrationKernels.Code.Direction(p, z, beta0, beta1, beta2, active, begin, end);
+            if (managed || ReFitBurst.Entries.Failed) ReFitRegistrationKernels.Code.Direction(p, z, beta0, beta1, beta2, active, begin, end);
             else ReFitRegistrationKernels.Direction(p, z, beta0, beta1, beta2, active, begin, end);
         }
 
         public static void SolveCoarse(int count, int* start, int* next, double* edges, double* diagonal, double stiffness, int iterations,
             double* e, double* r, double* z, double* p, double* q)
         {
-            if (managed) ReFitRegistrationKernels.Code.SolveCoarse(count, start, next, edges, diagonal, stiffness, iterations, e, r, z, p, q);
+            if (managed || ReFitBurst.Entries.Failed) ReFitRegistrationKernels.Code.SolveCoarse(count, start, next, edges, diagonal, stiffness, iterations, e, r, z, p, q);
             else ReFitRegistrationKernels.SolveCoarse(count, start, next, edges, diagonal, stiffness, iterations, e, r, z, p, q);
         }
     }

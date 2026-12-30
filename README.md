@@ -1,5 +1,12 @@
 # ReFit
 
+## 0.9.3 — 2026-12-30
+
+- **ReFit works where Burst fails.** On a computer whose Burst cannot compile ReFit's loops, a fit stopped with an error; they now run
+  without Burst, more slowly, with the same result.
+- Error reports wait for your answer to their card (Orbiters Toolkit 0.5.43).
+- Needs Orbiters Toolkit 0.5.43.
+
 ## 0.9.2 — 2026-12-29
 
 - Clothing made for another body goes around the source before it is fitted. What showed through it during that step was

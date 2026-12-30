@@ -100,7 +100,7 @@ namespace Orbiters.ReFit
             fixed (int* pstart = start, pacross = across)
             fixed (double* pedge = edge, phold = hold, pdiagonal = diagonal)
             fixed (double4* px = x, pr = r, pz = z, pd = d, pq = q)
-                converged = (managed
+                converged = (managed || ReFitBurst.Entries.Failed
                     ? WeightDiffusionKernels.Code.Solve(count, pstart, pacross, pedge, phold, pdiagonal, px, pr, pz, pd, pq, MaxIterations, Tolerance)
                     : WeightDiffusionKernels.Solve(count, pstart, pacross, pedge, phold, pdiagonal, px, pr, pz, pd, pq, MaxIterations, Tolerance)) != 0;
             for (int k = 0; k < fields.Length; k++) for (int i = 0; i < count; i++) fields[k][i] = x[i][k];
@@ -111,7 +111,8 @@ namespace Orbiters.ReFit
         internal static bool managed;
 
         /// <summary>The entry once, over no node, on this thread (see <see cref="ReFitRegistrationLoops.WarmUp"/>).</summary>
-        public static unsafe void WarmUp() => WeightDiffusionKernels.Solve(0, null, null, null, null, null, null, null, null, null, null, 0, 0);
+        public static unsafe void WarmUp() =>
+            ReFitBurst.Entries.Ready(() => WeightDiffusionKernels.Solve(0, null, null, null, null, null, null, null, null, null, null, 0, 0));
     }
 
     /// <summary>

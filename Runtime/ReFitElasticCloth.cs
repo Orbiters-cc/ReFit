@@ -153,7 +153,7 @@ namespace Orbiters.ReFit
                     ties = pties, tieCount = ties.Length, contacts = pheld, contactCount = contacts.Count,
                     stretch = stretch,
                 };
-                return MeshBvh.QueriesCompiled
+                return MeshBvh.QueriesCompiled && ReFitElasticKernels.WarmUp()
                     ? ReFitElasticKernels.SolveCompiled(&system, u, m, pwork, most, tolerance)
                     : ReFitElasticKernels.Solve(&system, u, m, pwork, most, tolerance);
             }
@@ -175,7 +175,9 @@ namespace Orbiters.ReFit
         }
 
         /// <summary>The compiled entry once, over no group, on this thread (see <see cref="ReFitRegistrationLoops.WarmUp"/>).</summary>
-        public static void WarmUp()
+        public static bool WarmUp() => ReFitBurst.Entries.Ready(Compile);
+
+        private static void Compile()
         {
             var none = new Terms();
             SolveCompiled(&none, null, null, null, 0, 0);

@@ -140,7 +140,7 @@ namespace Orbiters.ReFit
         internal static bool managed;
 
         /// <summary>The entry once, over no group, on this thread (see <see cref="ReFitRegistrationLoops.WarmUp"/>).</summary>
-        public static void WarmUp() => ReFitFieldKernels.Smooth(null, null, null, null, 0, 0, 0);
+        public static void WarmUp() => ReFitBurst.Entries.Ready(() => ReFitFieldKernels.Smooth(null, null, null, null, 0, 0, 0));
 
         // Groups per Burst call: a fixed split (any split gives the same bits, see ReFitFieldKernels).
         internal const int Range = 1024;
@@ -171,7 +171,7 @@ namespace Orbiters.ReFit
             fixed (int* start = graph.start)
             fixed (int* next = graph.next)
             {
-                if (managed) ReFitFieldKernels.Code.Smooth((float*)input, (float*)output, start, next, strength, begin, end);
+                if (managed || ReFitBurst.Entries.Failed) ReFitFieldKernels.Code.Smooth((float*)input, (float*)output, start, next, strength, begin, end);
                 else ReFitFieldKernels.Smooth((float*)input, (float*)output, start, next, strength, begin, end);
             }
         }

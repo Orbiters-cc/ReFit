@@ -28,7 +28,7 @@ namespace Orbiters.ReFit
             public readonly bool[] clear;
 
             /// <summary>The compiled entry once, over no point, on this thread (see <see cref="ReFitRegistrationLoops.WarmUp"/>).</summary>
-            public static void WarmUp() => QueryCompiled(default, 0, 0, 0);
+            public static bool WarmUp() => ReFitBurst.Entries.Ready(() => QueryCompiled(default, 0, 0, 0));
 
             public ContactSearch(int count, int candidates)
             {
@@ -55,7 +55,8 @@ namespace Orbiters.ReFit
                 var bodyFaces = body.KnownFaceNormals();
                 if (fit.bodyMasks != null && fit.bodyMasks.Length < bodyFaces.Length)
                     throw new ArgumentException("Expected a mask for every body triangle.");
-                bool compiled = MeshBvh.QueriesCompiled;
+                // Compiled on this thread first: concurrent calls during compilation fall back to Mono.
+                bool compiled = MeshBvh.QueriesCompiled && WarmUp();
                 using var skin = bodyIndex.PinScope();
                 using var cloth = index.PinScope();
                 fixed (Vector3* v = body.worldVertices, n = body.worldNormals, f = bodyFaces, p = position, ff = fabricFaces,
@@ -74,8 +75,6 @@ namespace Orbiters.ReFit
                         triangles = t, masks = masks, groupTriangles = gt, candidates = c,
                         gaps = g, skinGaps = sg, off = o, points = pts, own = own, found = found, hits = h, clear = flags
                     };
-                    // Compile on this thread first. Concurrent calls during compilation fall back to Mono.
-                    if (compiled) QueryCompiled(batch, 0, 0, 0);
                     int blocks = (hits.Length + Block - 1) / Block;
                     Parallel.For(0, blocks + (covers.Length + Block - 1) / Block, j =>
                     {

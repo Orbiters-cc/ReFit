@@ -28,7 +28,7 @@ namespace Orbiters.ReFit
             }
 
             /// <summary>The compiled entry once, on this thread (see <see cref="ReFitRegistrationLoops.WarmUp"/>).</summary>
-            public static void WarmUp() => SearchCompiled(default, default, 0, 0, 0, 0, null);
+            public static bool WarmUp() => ReFitBurst.Entries.Ready(() => SearchCompiled(default, default, 0, 0, 0, 0, null));
 
             private static int Hash(int x, int y) => unchecked(x * 73856093 ^ y * 19349663);
 
@@ -56,7 +56,7 @@ namespace Orbiters.ReFit
                     table[slot] = new Column { x = x, y = y, start = start, end = start + list.Count };
                     start += list.Count;
                 }
-                bool compiled = MeshBvh.QueriesCompiled;
+                bool compiled = MeshBvh.QueriesCompiled && WarmUp();
                 fixed (Column* t = table)
                 fixed (Entry* e = entries)
                 fixed (int* masks = body.mask)
@@ -64,7 +64,6 @@ namespace Orbiters.ReFit
                 fixed (Vector3* p = body.position, n = body.normal)
                 {
                     var grid = new Grid { table = t, mask = mask, entries = e, masks = masks, under = under, position = p, normal = n };
-                    if (compiled) SearchCompiled(grid, default, 0, 0, 0, 0, null);
                     Parallel.For(0, points.Length, g =>
                     {
                         var nearest = index.ClosestPoint(points[g], MaxReach);

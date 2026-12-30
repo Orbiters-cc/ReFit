@@ -75,23 +75,19 @@ namespace Orbiters.ReFit.Editor.Tests
         }
 
         // Sent until the person turns it off; the notice at the bottom of its page (the Toolkit's, which keeps anything from
-        // leaving before it showed, tested there) stays until it is answered.
+        // leaving before it is answered, tested there) stays until it is answered.
         [Test]
         public void DiagnosticsAreSentByDefaultAndTheNoticeStaysUntilAnswered()
         {
             var reporter = ReFitIssueReporter.Reporter;
-            const string share = "ReFit_ShareIssueLogs", shown = "ReFit_DiagnosticsNoticeShown";
+            const string share = "ReFit_ShareIssueLogs";
             bool hadShare = UnityEditor.EditorPrefs.HasKey(share), wasShare = UnityEditor.EditorPrefs.GetBool(share, false);
-            bool hadShown = UnityEditor.EditorPrefs.HasKey(shown), wasShown = UnityEditor.EditorPrefs.GetBool(shown, false);
             try
             {
                 UnityEditor.EditorPrefs.DeleteKey(share);
-                UnityEditor.EditorPrefs.DeleteKey(shown);
                 Assert.True(reporter.ShareIssueLogs, "On until turned off.");
                 Assert.True(reporter.NoticeNeeded);
-                Assert.False(reporter.NoticeShown);
-                reporter.NoticeShown = true;
-                Assert.True(reporter.NoticeNeeded, "The notice stays until it is answered.");
+                Assert.False(reporter.HasChoice, "Nothing is sent before an answer.");
                 reporter.ShareIssueLogs = false;
                 Assert.False(reporter.ShareIssueLogs, "The person's choice is kept.");
                 Assert.False(reporter.NoticeNeeded);
@@ -99,7 +95,6 @@ namespace Orbiters.ReFit.Editor.Tests
             finally
             {
                 if (hadShare) UnityEditor.EditorPrefs.SetBool(share, wasShare); else UnityEditor.EditorPrefs.DeleteKey(share);
-                if (hadShown) UnityEditor.EditorPrefs.SetBool(shown, wasShown); else UnityEditor.EditorPrefs.DeleteKey(shown);
                 reporter.Refresh();
             }
         }

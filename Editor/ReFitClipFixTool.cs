@@ -97,15 +97,25 @@ namespace Orbiters.ReFit.Editor
             set => EditorPrefs.SetFloat(RoomPreference, Mathf.Clamp(value, 0f, MaxRoom));
         }
 
+        /// <summary>Why the brush cannot push <paramref name="piece"/> out of <paramref name="body"/>, in words for the window, or null.</summary>
+        public static string Problem(SkinnedMeshRenderer piece, SkinnedMeshRenderer body)
+        {
+            if (piece == null) return "The clothing is not in the scene any more.";
+            if (piece.sharedMesh == null) return $"{piece.name} has no mesh any more (it was deleted or undone): refit it again.";
+            if (body == null) return "The avatar's body is not in the scene any more.";
+            if (body.sharedMesh == null) return $"The body {body.name} has no mesh.";
+            string path = AssetDatabase.GetAssetPath(piece.sharedMesh);
+            return !string.IsNullOrEmpty(path) && !path.EndsWith(".asset", StringComparison.OrdinalIgnoreCase)
+                ? $"{piece.name} shows a model file's own mesh: refit it first." : null;
+        }
+
         /// <summary>Starts the brush on <paramref name="piece"/> worn on <paramref name="body"/>; returns why it cannot, or null.</summary>
         public static string Begin(SkinnedMeshRenderer piece, SkinnedMeshRenderer body)
         {
             End();
-            if (piece == null || body == null || piece.sharedMesh == null || body.sharedMesh == null) return "no piece or body";
+            string problem = Problem(piece, body);
+            if (problem != null) return problem;
             var mesh = piece.sharedMesh;
-            string path = AssetDatabase.GetAssetPath(mesh);
-            if (!string.IsNullOrEmpty(path) && !path.EndsWith(".asset", StringComparison.OrdinalIgnoreCase))
-                return "its mesh is part of a model file: refit it first";
             var s = new Session { clothing = piece, body = body, mesh = mesh };
             Prepare(s);
             session = s;

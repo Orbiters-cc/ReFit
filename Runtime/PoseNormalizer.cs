@@ -304,7 +304,7 @@ namespace Orbiters.ReFit
                 stage.assetInTargetSpace = targetSpaceAsset && request.targetAvatar != null &&
                                            request.assetRenderer.transform.IsChildOf(request.targetAvatar.transform);
 
-                var realAssetRoot = FindAssetObjectRoot(request.assetRenderer, request.sourceAvatar, request.targetAvatar);
+                var realAssetRoot = FindAssetObjectRoot(request);
                 stage.realAssetObject = realAssetRoot.gameObject;
                 stage.assetRendererPath = ReFitUtility.IndexPath(request.assetRenderer.transform, realAssetRoot);
                 var assetClone = Clone(realAssetRoot.gameObject, stage.stagingRoot.transform);
@@ -341,7 +341,7 @@ namespace Orbiters.ReFit
 
             // Placed by hand over the body it is refitted onto: it only shares that avatar's space, not its skeleton.
             if (stage.sourceIsTarget)
-                return request.mode == ReFitMode.Blendshape || HasOwnArmature(request.assetRenderer, request.targetAvatar);
+                return request.mode == ReFitMode.Blendshape || HasOwnArmature(request);
 
             if (request.mode != ReFitMode.MeshAndBlendshape)
                 return false;
@@ -355,9 +355,10 @@ namespace Orbiters.ReFit
         }
 
         // Clothing under an avatar that brings all of its bones, none of them moving anything else of the avatar.
-        private static bool HasOwnArmature(SkinnedMeshRenderer clothing, GameObject avatar)
+        private static bool HasOwnArmature(ReFitRequest request)
         {
-            var root = FindAssetObjectRoot(clothing, null, avatar);
+            var (clothing, avatar) = (request.assetRenderer, request.targetAvatar);
+            var root = FindAssetObjectRoot(clothing, null, avatar, request.targetBodyRenderer, request.sourceBodyRenderer);
             return ContainsAllBones(root, clothing) && !avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true)
                 .Any(other => !other.transform.IsChildOf(root) && other.bones.Any(bone => bone != null && bone.IsChildOf(root)));
         }
@@ -638,9 +639,10 @@ namespace Orbiters.ReFit
         /// <summary>
         /// Root of the asset object hierarchy, not necessarily the root containing its current skin bones.
         /// Re-fitted assets may already reference target-avatar bones, so using skin bones for root discovery can
-        /// accidentally promote the asset root to the whole avatar.
+        /// accidentally promote the asset root to the whole avatar. Never an object that also holds one of <paramref name="bodies"/>:
+        /// clothing dropped inside the avatar's Body, or beside it in one folder, is still only the clothing.
         /// </summary>
-        public static Transform FindAssetObjectRoot(SkinnedMeshRenderer smr, GameObject sourceAvatar, GameObject targetAvatar)
+        public static Transform FindAssetObjectRoot(SkinnedMeshRenderer smr, GameObject sourceAvatar, GameObject targetAvatar, params SkinnedMeshRenderer[] bodies)
         {
             if (smr == null) return null;
             var t = smr.transform;
@@ -652,13 +654,17 @@ namespace Orbiters.ReFit
 
             if (boundary != null)
             {
-                while (t.parent != null && t.parent != boundary)
+                while (t.parent != null && t.parent != boundary && !bodies.Any(body => body != null && body.transform.IsChildOf(t.parent) && !body.transform.IsChildOf(t)))
                     t = t.parent;
                 return t;
             }
 
             return FindCommonRoot(smr);
         }
+
+        /// <summary>The object of the request's clothing, its avatars' bodies left out of it.</summary>
+        public static Transform FindAssetObjectRoot(ReFitRequest request) =>
+            FindAssetObjectRoot(request.assetRenderer, request.sourceAvatar, request.targetAvatar, request.targetBodyRenderer, request.sourceBodyRenderer);
 
         /// <summary>True when the renderer, its root bone and every skin bone are inside <paramref name="candidate"/>.</summary>
         public static bool ContainsAllBones(Transform candidate, SkinnedMeshRenderer smr)

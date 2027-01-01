@@ -51,6 +51,18 @@ namespace Orbiters.ReFit.Editor.Tests
         }
 
         [Test]
+        public void APieceOrBodyWithoutItsMeshIsNamedAndNothingStarts()
+        {
+            var body = Renderer("Body", Box("Body", .1f));
+            var piece = Renderer("Shirt", Box("Shirt", .096f));
+            Assert.That(ReFitClipFixTool.Problem(piece, body), Is.Null);
+            piece.sharedMesh = null;
+            Assert.That(ReFitClipFixTool.Begin(piece, body), Does.Contain("Shirt has no mesh"));
+            Assert.That(ReFitClipFixTool.Active, Is.False);
+            Assert.That(ReFitClipFixTool.Problem(null, body), Does.Contain("not in the scene"));
+        }
+
+        [Test]
         public void TheFirstPushGivesThePieceItsOwnMeshAndAStrokeUndoesInOneStep()
         {
             var body = Renderer("Body", Box("Body", .1f));

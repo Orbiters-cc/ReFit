@@ -104,7 +104,8 @@ namespace Orbiters.ReFit.Editor
             {
                 var sourceRoot = PoseNormalizer.FindAssetObjectRoot(renderer,
                     request != null ? request.sourceAvatar : null,
-                    request != null ? request.targetAvatar : null);
+                    request != null ? request.targetAvatar : null,
+                    request?.targetBodyRenderer, request?.sourceBodyRenderer);
                 if (sourceRoot == null) sourceRoot = renderer.transform;
 
                 var rendererPath = ReFitUtility.IndexPath(renderer.transform, sourceRoot);

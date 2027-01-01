@@ -1,5 +1,11 @@
 # ReFit
 
+## 0.9.4 — 2027-01-01
+
+- **Clothing dropped inside the avatar's Body is fitted too.** ReFit took the whole Body for the clothing, fitted on another mesh of the
+  avatar instead, and stopped with an error. The same goes for clothing that shares a folder with the body.
+- **Push out by hand** is off, with the reason beside it, when the piece lost its mesh (deleted or undone since).
+
 ## 0.9.3 — 2026-12-30
 
 - **ReFit works where Burst fails.** On a computer whose Burst cannot compile ReFit's loops, a fit stopped with an error; they now run

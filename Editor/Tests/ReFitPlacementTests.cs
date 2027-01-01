@@ -86,6 +86,39 @@ namespace Orbiters.ReFit.Editor.Tests
             }
         }
 
+        // Dropped on the avatar's Body in the Hierarchy, or beside it in one folder: the topmost object under the avatar held both, and
+        // the body was set apart with the clothing.
+        internal static void Staging_ClothingInsideTheBodyKeepsTheBody()
+        {
+            foreach (bool folder in new[] { false, true })
+                using (var fixture = NestedClothingFixture(Placements[1]))
+                {
+                    var (body, clothing) = (fixture.target.renderer, fixture.targetSpaceAccessory.renderer);
+                    var piece = clothing.transform;
+                    while (piece.parent != fixture.target.root.transform) piece = piece.parent;
+                    if (folder)
+                    {
+                        var meshes = new GameObject("Meshes").transform;
+                        meshes.SetParent(fixture.target.root.transform, false);
+                        body.transform.SetParent(meshes, true);
+                        piece.SetParent(meshes, true);
+                    }
+                    else piece.SetParent(body.transform, true);
+                    var request = BuildBlendshapeOnlyRequest(fixture, clothing);
+                    request.targetBodyRenderer = body;
+                    AssertTrue(PoseNormalizer.FindAssetObjectRoot(request) == piece, "The clothing's object is not the clothing alone.");
+                    var report = new ReFitReport();
+                    var stage = PoseNormalizer.CreateStage(request, report);
+                    try
+                    {
+                        AssertTrue(stage?.targetBody != null && stage.targetBody.sharedMesh == body.sharedMesh && report.messages.All(m => m.code != "body-override-failed"),
+                            "The avatar's body was not the one fitted on.\n" + FormatReport(report));
+                        AssertTrue(stage.wornAssetCopy != null && !stage.targetBody.transform.IsChildOf(stage.wornAssetCopy), "The body was set apart with the clothing.");
+                    }
+                    finally { stage?.Dispose(); }
+                }
+        }
+
         internal static void Transfer_IndependentOfAvatarPlacement()
         {
             Vector3[] reference = null;
@@ -158,6 +191,7 @@ namespace Orbiters.ReFit.Editor.Tests
     public sealed class ReFitPlacementTests
     {
         [Test] public void NestedClothingKeepsItsWorldPoseWhileStaged() => ReFitDeterministicTestRunner.Staging_NestedClothingKeepsWorldPose();
+        [Test] public void ClothingInsideTheBodyIsFittedOnThatBody() => ReFitDeterministicTestRunner.Staging_ClothingInsideTheBodyKeepsTheBody();
         [Test] public void ClothingCopyIsNotTheAvatarSkeleton() => ReFitDeterministicTestRunner.Staging_ClothingCopyIsNotTheSkeleton();
         [Test] public void TransferIsIndependentOfAvatarPlacement() => ReFitDeterministicTestRunner.Transfer_IndependentOfAvatarPlacement();
     }

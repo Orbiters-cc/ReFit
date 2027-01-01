@@ -35,6 +35,10 @@ namespace Orbiters.ReFit.Editor
                 room.RegisterValueChangedCallback(e => ReFitClipFixTool.Room = e.newValue / 1000f);
                 card.Add(room);
             }
+            // Said here, where the button is: nothing of it is ReFit's own failure.
+            if (active == null)
+                foreach (string problem in motionItems.Select(i => ReFitClipFixTool.Problem(i.clothing, i.body)).Where(p => p != null).Distinct())
+                    Note(card, ReFitSeverity.Info, problem);
             var actions = Box(card, "refit-result__actions");
             if (active != null)
             {
@@ -49,12 +53,11 @@ namespace Orbiters.ReFit.Editor
             {
                 var captured = item;
                 string label = pieces.Count > 1 ? "Push out: " + item.clothing.name : "Push out by hand";
-                actions.Add(BusyButton(label, pieces.Count > 1 ? "refit-button--ghost" : "refit-button--primary", "Preparing…", () =>
-                {
-                    if (captured.clothing == null || captured.body == null) return;
-                    string error = ReFitClipFixTool.Begin(captured.clothing, captured.body);
-                    if (error != null) Debug.LogWarning("[ReFit] Push out: " + error + ".");
-                }));
+                // (What it lost since the page was built is said once the page is built again, which the button does.)
+                var button = BusyButton(label, pieces.Count > 1 ? "refit-button--ghost" : "refit-button--primary", "Preparing…",
+                    () => ReFitClipFixTool.Begin(captured.clothing, captured.body));
+                button.SetEnabled(ReFitClipFixTool.Problem(item.clothing, item.body) == null);
+                actions.Add(button);
             }
         }
     }

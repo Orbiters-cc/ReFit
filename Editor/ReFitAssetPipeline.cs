@@ -958,7 +958,7 @@ namespace Orbiters.ReFit.Editor
                     var sceneRoot = sceneRenderer.transform.root.gameObject;
                     target = PrefabUtility.GetCorrespondingObjectFromSource(sceneRoot) == request.targetAvatar ? sceneRoot : null;
                 }
-                var root = PoseNormalizer.FindAssetObjectRoot(sceneRenderer, request?.sourceAvatar, target);
+                var root = PoseNormalizer.FindAssetObjectRoot(sceneRenderer, request?.sourceAvatar, target, request?.targetBodyRenderer, request?.sourceBodyRenderer);
                 if (root == null || IsAvatarRoot(root, request, target) || !PoseNormalizer.ContainsAllBones(root, sceneRenderer))
                 {
                     report.Info("prefab-skipped",
@@ -988,7 +988,7 @@ namespace Orbiters.ReFit.Editor
         {
             var renderer = request?.assetRenderer;
             if (renderer == null || EditorUtility.IsPersistent(renderer)) return;
-            var root = PoseNormalizer.FindAssetObjectRoot(renderer, request.sourceAvatar, request.targetAvatar);
+            var root = PoseNormalizer.FindAssetObjectRoot(request);
             if (root != null && !IsAvatarRoot(root, request, request.targetAvatar))
                 ValidateExistingInputArmature(root, renderer, report);
         }
@@ -999,7 +999,7 @@ namespace Orbiters.ReFit.Editor
             var renderer = request != null ? request.assetRenderer : null;
             if (renderer == null || EditorUtility.IsPersistent(renderer)) return;
 
-            var assetRoot = PoseNormalizer.FindAssetObjectRoot(renderer, request.sourceAvatar, request.targetAvatar);
+            var assetRoot = PoseNormalizer.FindAssetObjectRoot(request);
             if (assetRoot == null || IsAvatarRoot(assetRoot, request, request.targetAvatar)) return;
 
             RemoveTransientDebugObjects(assetRoot, report);
@@ -1071,7 +1071,7 @@ namespace Orbiters.ReFit.Editor
             }
 
             // Standalone asset hierarchy
-            var realRoot = PoseNormalizer.FindAssetObjectRoot(request.assetRenderer, request.sourceAvatar, request.targetAvatar);
+            var realRoot = PoseNormalizer.FindAssetObjectRoot(request);
             if (EditorUtility.IsPersistent(request.assetRenderer))
             {
                 var instance = PrefabUtility.InstantiatePrefab(realRoot.gameObject) as GameObject;
